@@ -6639,8 +6639,9 @@ impl Entity {
         self.set_glowing(nbt.get_bool("Glowing").unwrap_or(false));
         self.frozen_ticks
             .store(nbt.get_int("TicksFrozen").unwrap_or(0), Relaxed);
-        self.has_visual_fire
-            .store(nbt.get_bool("HasVisualFire").unwrap_or(false), Relaxed);
+        // Through the shared flag too: `set_on_fire` only sends a change, so a
+        // stored `true` would leave a loaded burning entity unlit on clients.
+        self.set_on_fire(nbt.get_bool("HasVisualFire").unwrap_or(false));
 
         let custom_data = nbt
             .get_compound("data")
