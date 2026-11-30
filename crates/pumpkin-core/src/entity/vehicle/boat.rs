@@ -123,10 +123,6 @@ impl BoatEntity {
         );
     }
 
-    fn send_wobble_metadata(&self) {
-        self.vehicle.send_wobble_metadata();
-    }
-
     /// `AbstractBoat.isUnderwater`: water above the top of the boat.
     fn is_under_water(&self) -> bool {
         let entity = &self.vehicle.entity;
@@ -192,6 +188,10 @@ impl BoatEntity {
 }
 
 impl EntityBase for BoatEntity {
+    fn get_gravity(&self) -> f64 {
+        super::DEFAULT_GRAVITY
+    }
+
     fn passenger_attachment_point(
         &self,
         passenger: &dyn EntityBase,
@@ -248,6 +248,31 @@ impl EntityBase for BoatEntity {
         }
     }
 
+    fn dismount_location_for_passenger(&self, passenger: &dyn EntityBase) -> Vector3<f64> {
+        crate::entity::dismount_helper::boat_dismount_location(&self.vehicle.entity, passenger)
+    }
+
+    /// Vanilla `AbstractBoat.checkFallDamage`: no `fallOn`, water below stops the fall.
+    fn check_fall_damage(&self, caller: &dyn EntityBase, y_motion: f64, on_ground: bool) {
+        let entity = &self.vehicle.entity;
+        if caller.is_passenger() {
+            return;
+        }
+        if on_ground {
+            entity.fall_distance.store(0.0);
+            return;
+        }
+        let water_below = entity.world.load().fluid_state_has_tag(
+            &entity.block_pos.load().down(),
+            &pumpkin_data::tag::Fluid::MINECRAFT_WATER,
+        );
+        if !water_below && y_motion < 0.0 {
+            entity
+                .fall_distance
+                .store(entity.fall_distance.load() - f64::from(y_motion as f32));
+        }
+    }
+
     fn get_entity(&self) -> &Entity {
         &self.vehicle.entity
     }
@@ -274,6 +299,8 @@ impl EntityBase for BoatEntity {
     }
 
     fn tick(&self, _caller: &dyn EntityBase, _server: &Server) {
+        // Like minecarts: the tracker syncs the velocity, `velocity_dirty` marks pushes.
+        self.vehicle.entity.update_last_pos();
         self.tick_under_water();
         self.vehicle.tick();
         self.rest_paddles_without_player();
@@ -281,16 +308,16 @@ impl EntityBase for BoatEntity {
         // steers yet (`floatBoat`, `move`), nor bubble columns.
     }
 
-    fn init_data_tracker(&self) {
-        self.send_wobble_metadata();
-    }
-
     fn can_hit(&self) -> bool {
         self.vehicle.entity.is_alive()
     }
 
-    fn is_collidable(&self, _entity: Option<Box<dyn EntityBase>>) -> bool {
+    fn is_collidable(&self, _entity: Option<&dyn EntityBase>) -> bool {
         true
+    }
+
+    fn max_passengers(&self) -> usize {
+        self.max_passengers()
     }
 
     fn damage_with_context(
@@ -372,6 +399,8 @@ impl EntityBase for BoatEntity {
             return false;
         };
 
+        // TODO: vanilla `Entity.startRiding` also sets the rider's pose to standing and emits
+        // `ENTITY_MOUNT`, like the minecart `start_riding`; a picked-up mob drops its leash.
         self.vehicle
             .entity
             .add_passenger(vehicle, passenger as Arc<dyn EntityBase>);
@@ -386,6 +415,8 @@ impl EntityBase for BoatEntity {
         self
     }
 
+    // TODO: vanilla `AbstractBoat.push` only lets an entity at or below the boat's bottom
+    // (another boat: below its top) push it.
     fn is_pushable(&self) -> bool {
         true
     }
