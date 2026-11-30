@@ -8,12 +8,12 @@ use std::{
 use notify::{EventKind, RecursiveMode, Watcher, event::ModifyKind};
 use tracing::{debug, error, info, warn};
 
-use super::{ManagerError, PLUGIN_DIR, PluginManager, loader::LoaderError};
+use super::{ManagerError, PluginManager, loader::LoaderError, plugin_dir};
 use crate::server::Server;
 
 /// Plugin files a watcher event wrote, spelled as the directory scan spells them. The watcher
 /// reports absolute paths, and a record from the startup scan would not match one.
-pub(super) fn changed_plugin_files(event: &notify::Event) -> Vec<PathBuf> {
+pub(super) fn changed_plugin_files(event: &notify::Event, dir: &Path) -> Vec<PathBuf> {
     // Windows reports a write as `ModifyKind::Any`
     if !matches!(
         event.kind,
@@ -27,7 +27,7 @@ pub(super) fn changed_plugin_files(event: &notify::Event) -> Vec<PathBuf> {
         .filter(|path| path.extension().is_some_and(|ext| ext == "wasm"))
         // The watch is not recursive, so every file is directly in the plugin directory
         .filter_map(|path| path.file_name())
-        .map(|name| Path::new(PLUGIN_DIR).join(name))
+        .map(|name| dir.join(name))
         .collect()
 }
 
@@ -123,13 +123,13 @@ impl PluginManager {
         })
         .map_err(|e| ManagerError::IoError(std::io::Error::other(e)))?;
 
-        let plugin_dir = Path::new(PLUGIN_DIR);
+        let plugin_dir = plugin_dir(server).to_path_buf();
         if !plugin_dir.exists() {
-            std::fs::create_dir_all(plugin_dir)?;
+            std::fs::create_dir_all(&plugin_dir)?;
         }
 
         watcher
-            .watch(plugin_dir, RecursiveMode::NonRecursive)
+            .watch(&plugin_dir, RecursiveMode::NonRecursive)
             .map_err(|e| ManagerError::IoError(std::io::Error::other(e)))?;
 
         let manager = self.clone();
@@ -146,7 +146,7 @@ impl PluginManager {
                     continue;
                 }
 
-                let mut changed = changed_plugin_files(&event);
+                let mut changed = changed_plugin_files(&event, &plugin_dir);
                 if changed.is_empty() {
                     continue;
                 }
@@ -154,7 +154,7 @@ impl PluginManager {
                 // as several events, the ones queued meanwhile reload the file only once
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 while let Ok(event) = rx.try_recv() {
-                    for path in changed_plugin_files(&event) {
+                    for path in changed_plugin_files(&event, &plugin_dir) {
                         if !changed.contains(&path) {
                             changed.push(path);
                         }

@@ -3,6 +3,9 @@ use super::*;
 
 impl JavaClient {
     pub fn handle_paddle_boat(&self, player: &Arc<Player>, packet: &SPaddleBoat) {
-        player.apply_client_paddles(packet.left_paddle, packet.right_paddle);
+        // Only from the boat's driver.
+        if let Some(vehicle) = player.controlled_vehicle() {
+            vehicle.set_paddle_state(packet.left_paddle, packet.right_paddle);
+        }
     }
 }

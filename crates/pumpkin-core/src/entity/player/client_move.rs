@@ -45,11 +45,11 @@ pub enum ClientMoveOutcome {
 }
 
 impl Player {
-    pub(super) const fn clamp_horizontal(pos: f64) -> f64 {
+    pub(crate) const fn clamp_horizontal(pos: f64) -> f64 {
         pos.clamp(-3.0E7, 3.0E7)
     }
 
-    pub(super) const fn clamp_vertical(pos: f64) -> f64 {
+    pub(crate) const fn clamp_vertical(pos: f64) -> f64 {
         pos.clamp(-2.0E7, 2.0E7)
     }
 
