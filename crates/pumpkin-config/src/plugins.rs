@@ -13,6 +13,7 @@ pub struct PluginsConfig {
     /// Folder of WASM plugins, relative to the working directory or absolute.
     /// Zip-mod prepare copies `server.wasm` here as `<id>.wasm`.
     #[serde(default = "default_plugin_dir")]
+    #[toml(default = Self::default().dir)]
     pub dir: String,
     /// Whether to watch the plugins directory and automatically hot-reload modified plugins.
     #[toml(default = Self::default().hot_reload)]

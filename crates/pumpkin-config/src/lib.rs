@@ -214,6 +214,7 @@ pub struct AdvancedConfiguration {
     #[toml(default = Self::default().plugins)]
     pub plugins: PluginsConfig,
     /// Zip mods in `mods/` (content, WASM, native cdylibs).
+    #[toml(default = Self::default().mods)]
     pub mods: ModsConfig,
     /// Advancement configuration
     #[toml(default = Self::default().advancement)]

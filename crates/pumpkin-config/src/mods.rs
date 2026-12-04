@@ -1,14 +1,18 @@
 use serde::{Deserialize, Serialize};
 
 /// Zip-mod folder: content, WASM, and native cdylibs. Separate from `plugins`.
-#[derive(Deserialize, Serialize, Clone, Debug)]
+#[derive(Deserialize, Serialize, Clone, Debug, toml_spanner::Toml)]
 #[serde(default)]
+#[toml(ignore_unknown_fields, recoverable)]
 pub struct ModsConfig {
     /// Scan `dir` for `.zip` mods at start.
+    #[toml(default = Self::default().enabled)]
     pub enabled: bool,
     /// Folder of `.zip` files, relative to the working directory.
+    #[toml(default = Self::default().dir)]
     pub dir: String,
     /// Run rustc on `src/` in a zip when no prebuilt lib for this OS/Arch exists.
+    #[toml(default = Self::default().compile_source)]
     pub compile_source: bool,
 }
 
