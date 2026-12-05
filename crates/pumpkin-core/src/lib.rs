@@ -307,6 +307,10 @@ pub enum ServerSetupError {
     },
     #[error("Failed to spawn the Server-Ticker thread: {0}")]
     TickerSpawn(std::io::Error),
+    /// The enabled zip mods do not fit together (dependencies, versions,
+    /// sides, incompatibilities).
+    #[error("{0}")]
+    Mods(pumpkin_mod::ModError),
 }
 
 pub struct PumpkinServer {
@@ -319,20 +323,27 @@ pub struct PumpkinServer {
 }
 
 /// Extract and compile `mods/*.zip`, copy WASM into `plugins/`, `dlopen` native libs.
-/// Times go to the log (standalone and integrated).
-async fn prepare_zip_mods(advanced: &AdvancedConfiguration) {
+/// Times go to the log (standalone and integrated). Mods that do not fit
+/// together stop the start; other failures are logged.
+async fn prepare_zip_mods(advanced: &AdvancedConfiguration) -> Result<(), ServerSetupError> {
     if !advanced.mods.enabled {
-        return;
+        return Ok(());
     }
     let mods = advanced.mods.clone();
     let plugins_dir = PathBuf::from(&advanced.plugins.dir);
     match tokio::task::spawn_blocking(move || prepare_zip_mods_blocking(&mods, plugins_dir)).await {
-        Ok(()) => {}
-        Err(join_error) => error!("mods prepare task failed: {join_error}"),
+        Ok(result) => result,
+        Err(join_error) => {
+            error!("mods prepare task failed: {join_error}");
+            Ok(())
+        }
     }
 }
 
-fn prepare_zip_mods_blocking(config: &pumpkin_config::ModsConfig, plugins_dir: PathBuf) {
+fn prepare_zip_mods_blocking(
+    config: &pumpkin_config::ModsConfig,
+    plugins_dir: PathBuf,
+) -> Result<(), ServerSetupError> {
     use pumpkin_mod::{PrepareOpts, Side, prepare};
     let mods_dir = PathBuf::from(&config.dir);
     let opts = PrepareOpts {
@@ -351,8 +362,12 @@ fn prepare_zip_mods_blocking(config: &pumpkin_config::ModsConfig, plugins_dir: P
             );
             pumpkin_mod::activate(&report.mods);
         }
+        Err(error @ pumpkin_mod::ModError::Dependencies(_)) => {
+            return Err(ServerSetupError::Mods(error));
+        }
         Err(error) => error!("zip mods: {error}"),
     }
+    Ok(())
 }
 
 impl PumpkinServer {
@@ -367,7 +382,7 @@ impl PumpkinServer {
         plugin_loaders: Vec<Arc<dyn PluginLoader>>,
         standalone: bool,
     ) -> Result<Self, ServerSetupError> {
-        prepare_zip_mods(&advanced_config).await;
+        prepare_zip_mods(&advanced_config).await?;
         let server = Server::new(
             basic_config,
             advanced_config,
