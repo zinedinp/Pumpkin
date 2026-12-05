@@ -494,6 +494,7 @@ pub use block_state::{BlockState, BlockStateId};
 pub use blocks::{Block, BlockId, PropertyLookupError, SpawnFloorPredicate};
 
 #[cfg(all(feature = "block", feature = "item"))]
+pub mod mod_item;
 pub mod mod_movement;
 pub mod mod_registry;
 

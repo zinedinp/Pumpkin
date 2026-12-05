@@ -21,6 +21,9 @@ impl JavaClient {
             return;
         }
         self.update_sequence(use_item.sequence.0);
+        if hand == Hand::Left && player.off_hand_blocked() {
+            return;
+        }
 
         let mut item_in_hand = inventory.get_stack_in_hand(hand);
 

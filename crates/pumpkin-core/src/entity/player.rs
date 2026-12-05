@@ -7951,6 +7951,13 @@ impl Player {
         self.using_hand.store(Some(hand));
     }
 
+    /// Whether the main hand holds a two-handed mod item, which leaves the
+    /// off hand unusable.
+    pub fn off_hand_blocked(&self) -> bool {
+        let main = self.inventory.get_stack_in_hand(Hand::Right);
+        pumpkin_data::mod_item::traits(main.item).two_handed
+    }
+
     /// Stop using an item
     pub fn stop_using_item(&self) {
         self.using_item.store(false, Ordering::Relaxed);

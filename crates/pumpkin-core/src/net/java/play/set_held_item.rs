@@ -27,5 +27,16 @@ impl JavaClient {
         let equipment = &[(EquipmentSlot::MAIN_HAND, stack)];
         player.living_entity.send_equipment_changes(equipment);
         player.sync_mining_efficiency();
+        // A two-handed item taken up ends what the off hand was doing.
+        let off_hand_in_use = *player
+            .living_entity
+            .active_hand
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            == Some(Hand::Left);
+        if off_hand_in_use && player.off_hand_blocked() {
+            player.living_entity.clear_active_hand();
+            player.stop_using_item();
+        }
     }
 }

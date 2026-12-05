@@ -14,7 +14,7 @@
 // - Cube shapes only (full, or none to walk through): no custom shapes,
 //   properties/multi-state, sounds (sound_type 27 = iron), map colour, loot
 //   table (drops nothing), tags (mineable/needs_tool), recipes, block
-//   entities, standalone items.
+//   entities. Standalone items: `mod_item`.
 // - Server-only mods shift ids on the client: Melon prepares with
 //   `Side::Both`, the server with `Side::Server`. Ids must come from one
 //   side-independent list (e.g. every enabled mod's `data/` blocks).
@@ -273,20 +273,26 @@ pub fn block_from_name(name: &str) -> Option<&'static Block> {
         .map(|e| e.block)
 }
 
-/// Item overlay for [`Item::from_registry_key`].
+/// Item overlay for [`Item::from_registry_key`]: block items, then
+/// standalone mod items.
 #[must_use]
 pub fn item_from_name(name: &str) -> Option<&'static Item> {
-    let name = name.strip_prefix("minecraft:").unwrap_or(name);
+    let stripped = name.strip_prefix("minecraft:").unwrap_or(name);
     lock()
         .iter()
-        .find(|e| e.id == name || e.item.registry_key == name)
+        .find(|e| e.id == stripped || e.item.registry_key == stripped)
         .map(|e| e.item)
+        .or_else(|| crate::mod_item::item_from_name(name))
 }
 
 /// Item overlay for [`Item::from_id`].
 #[must_use]
 pub fn item_from_id(id: u16) -> Option<&'static Item> {
-    lock().iter().find(|e| e.item.id == id).map(|e| e.item)
+    lock()
+        .iter()
+        .find(|e| e.item.id == id)
+        .map(|e| e.item)
+        .or_else(|| crate::mod_item::item_from_id(id))
 }
 
 /// Block overlay for [`Block::from_id`].
@@ -357,8 +363,8 @@ fn data_files(dir: &Path, kind: &str) -> Vec<std::path::PathBuf> {
     files
 }
 
-/// Read `data/<ns>/blocks/*.json` and `data/<ns>/movements/*.json` from an
-/// extracted zip-mod folder.
+/// Read `data/<ns>/blocks/*.json`, `data/<ns>/items/*.json` and
+/// `data/<ns>/movements/*.json` from an extracted zip-mod folder.
 pub fn load_extracted_dir(dir: &Path) {
     for path in data_files(dir, "blocks") {
         let Ok(text) = std::fs::read_to_string(&path) else {
@@ -377,6 +383,7 @@ pub fn load_extracted_dir(dir: &Path) {
         };
         let _ = register_block(&file.id, &file.spec);
     }
+    crate::mod_item::load_dir(data_files(dir, "items"));
     for path in data_files(dir, "movements") {
         crate::mod_movement::load_file(&path);
     }

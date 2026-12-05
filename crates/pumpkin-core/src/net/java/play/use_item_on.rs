@@ -34,6 +34,9 @@ impl JavaClient {
         let Ok(hand) = Hand::from_packet_id(use_item_on.hand.0) else {
             return Err(BlockPlacingError::InvalidHand);
         };
+        if hand == Hand::Left && player.off_hand_blocked() {
+            return Ok(());
+        }
 
         if player.gamemode.load() == GameMode::Spectator {
             let entity = &player.get_entity();

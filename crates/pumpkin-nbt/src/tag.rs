@@ -425,49 +425,49 @@ impl NbtTag {
         }
     }
 
-    /// Returns the contained short, if this is a short tag.
+    /// Returns the contained short, widening a byte tag.
     #[must_use]
-    pub const fn extract_short(&self) -> Option<i16> {
+    pub fn extract_short(&self) -> Option<i16> {
         match self {
+            Self::Byte(byte) => Some((*byte).into()),
             Self::Short(short) => Some(*short),
             _ => None,
         }
     }
 
-    /// Returns the contained integer, if this is an integer tag.
+    /// Returns the contained integer, widening byte and short tags.
     #[must_use]
-    pub const fn extract_int(&self) -> Option<i32> {
+    pub fn extract_int(&self) -> Option<i32> {
         match self {
+            Self::Byte(byte) => Some((*byte).into()),
+            Self::Short(short) => Some((*short).into()),
             Self::Int(int) => Some(*int),
             _ => None,
         }
     }
 
-    /// Returns the contained long, if this is a long tag.
+    /// Returns the contained long, widening smaller integer tags.
     #[must_use]
-    pub const fn extract_long(&self) -> Option<i64> {
+    pub fn extract_long(&self) -> Option<i64> {
         match self {
+            Self::Byte(byte) => Some((*byte).into()),
+            Self::Short(short) => Some((*short).into()),
+            Self::Int(int) => Some((*int).into()),
             Self::Long(long) => Some(*long),
             _ => None,
         }
     }
 
-    /// Returns the contained float, if this is a float tag.
+    /// Returns any numeric tag as a float, as vanilla's `CompoundTag.getFloat`.
     #[must_use]
-    pub const fn extract_float(&self) -> Option<f32> {
-        match self {
-            Self::Float(float) => Some(*float),
-            _ => None,
-        }
+    pub fn extract_float(&self) -> Option<f32> {
+        self.as_numeric_float()
     }
 
-    /// Returns the contained double, if this is a double tag.
+    /// Returns any numeric tag as a double, as vanilla's `CompoundTag.getDouble`.
     #[must_use]
-    pub const fn extract_double(&self) -> Option<f64> {
-        match self {
-            Self::Double(double) => Some(*double),
-            _ => None,
-        }
+    pub fn extract_double(&self) -> Option<f64> {
+        self.as_numeric_double()
     }
 
     /// Converts any numeric tag to a short, `NumericTag.shortValue`.

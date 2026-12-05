@@ -217,7 +217,7 @@ impl NbtCompound {
         self.child_tags.contains_key(name)
     }
 
-    /// Returns the named short value, or `None` if the tag is absent or has another type.
+    /// Returns the named short value, widening a byte; `None` if absent or not fitting.
     #[must_use]
     pub fn get_short(&self, name: &str) -> Option<i16> {
         self.get(name).and_then(super::tag::NbtTag::extract_short)
@@ -236,19 +236,19 @@ impl NbtCompound {
         self.get(name).and_then(super::tag::NbtTag::as_numeric_int)
     }
 
-    /// Returns the named integer value, or `None` if the tag is absent or has another type.
+    /// Returns the named integer value, widening smaller integers; `None` if absent or not fitting.
     #[must_use]
     pub fn get_int(&self, name: &str) -> Option<i32> {
         self.get(name).and_then(super::tag::NbtTag::extract_int)
     }
 
-    /// Returns the named long value, or `None` if the tag is absent or has another type.
+    /// Returns the named long value, widening smaller integers; `None` if absent or not fitting.
     #[must_use]
     pub fn get_long(&self, name: &str) -> Option<i64> {
         self.get(name).and_then(super::tag::NbtTag::extract_long)
     }
 
-    /// Returns the named float value, or `None` if the tag is absent or has another type.
+    /// Returns any named numeric value as a float, as vanilla.
     #[must_use]
     pub fn get_float(&self, name: &str) -> Option<f32> {
         self.get(name).and_then(super::tag::NbtTag::extract_float)
@@ -268,7 +268,7 @@ impl NbtCompound {
             .and_then(super::tag::NbtTag::as_numeric_double)
     }
 
-    /// Returns the named double value, or `None` if the tag is absent or has another type.
+    /// Returns any named numeric value as a double, as vanilla.
     #[must_use]
     pub fn get_double(&self, name: &str) -> Option<f64> {
         self.get(name).and_then(super::tag::NbtTag::extract_double)
