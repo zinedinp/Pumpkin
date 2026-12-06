@@ -140,6 +140,69 @@ impl PluginRuntime {
         }
     }
 
+    /// Instantiates `component` with the linker of its API version.
+    async fn instantiate(
+        &self,
+        api_version: PluginApiVersion,
+        engine: &Engine,
+        component: &Component,
+    ) -> Result<
+        (
+            Arc<dyn Any + Send + Sync>,
+            wasmtime::Store<PluginHostState>,
+            PluginMetadata,
+        ),
+        PluginInitError,
+    > {
+        match api_version {
+            PluginApiVersion::V0_1 => {
+                let instance_pre = self
+                    .linker_v0_1
+                    .instantiate_pre(component)
+                    .map_err(PluginInitError::ApiMismatch)?;
+
+                let plugin_pre = pumpkin_wasm_host_v0_1::prepare_plugin(&instance_pre)
+                    .map_err(PluginInitError::ApiMismatch)?;
+
+                let (plugin, store, metadata) = pumpkin_wasm_host_v0_1::init_plugin(
+                    engine,
+                    plugin_pre,
+                    &self.legacy_sync_reentry,
+                )
+                .await?;
+                Ok((
+                    Arc::new(plugin) as Arc<dyn Any + Send + Sync>,
+                    store,
+                    metadata,
+                ))
+            }
+            #[cfg(feature = "v0_2")]
+            PluginApiVersion::V0_2 => {
+                let instance_pre = self
+                    .linker_v0_2
+                    .instantiate_pre(component)
+                    .map_err(PluginInitError::ApiMismatch)?;
+
+                let plugin_pre = pumpkin_wasm_host_v0_2::prepare_plugin(&instance_pre)
+                    .map_err(PluginInitError::ApiMismatch)?;
+
+                let (plugin, store, metadata) = pumpkin_wasm_host_v0_2::init_plugin(
+                    engine,
+                    plugin_pre,
+                    &self.legacy_sync_reentry,
+                )
+                .await?;
+                Ok((
+                    Arc::new(plugin) as Arc<dyn Any + Send + Sync>,
+                    store,
+                    metadata,
+                ))
+            }
+            #[cfg(not(feature = "v0_2"))]
+            PluginApiVersion::V0_2 => Err(PluginInitError::ApiMismatch(v0_2_disabled())),
+        }
+    }
+
     pub async fn init_plugin<P: AsRef<Path>>(
         &self,
         path: P,
@@ -165,53 +228,8 @@ impl PluginRuntime {
         let engine = self.engine(api_version);
         let component = load_component(engine, &wasm_bytes, &self.cache_dir)?;
 
-        let (plugin_instance, store, metadata) = match api_version {
-            PluginApiVersion::V0_1 => {
-                let instance_pre = self
-                    .linker_v0_1
-                    .instantiate_pre(&component)
-                    .map_err(PluginInitError::ApiMismatch)?;
-
-                let plugin_pre = pumpkin_wasm_host_v0_1::prepare_plugin(&instance_pre)
-                    .map_err(PluginInitError::ApiMismatch)?;
-
-                let (plugin, store, metadata) = pumpkin_wasm_host_v0_1::init_plugin(
-                    engine,
-                    plugin_pre,
-                    &self.legacy_sync_reentry,
-                )
-                .await?;
-                (
-                    Arc::new(plugin) as Arc<dyn Any + Send + Sync>,
-                    store,
-                    metadata,
-                )
-            }
-            #[cfg(feature = "v0_2")]
-            PluginApiVersion::V0_2 => {
-                let instance_pre = self
-                    .linker_v0_2
-                    .instantiate_pre(&component)
-                    .map_err(PluginInitError::ApiMismatch)?;
-
-                let plugin_pre = pumpkin_wasm_host_v0_2::prepare_plugin(&instance_pre)
-                    .map_err(PluginInitError::ApiMismatch)?;
-
-                let (plugin, store, metadata) = pumpkin_wasm_host_v0_2::init_plugin(
-                    engine,
-                    plugin_pre,
-                    &self.legacy_sync_reentry,
-                )
-                .await?;
-                (
-                    Arc::new(plugin) as Arc<dyn Any + Send + Sync>,
-                    store,
-                    metadata,
-                )
-            }
-            #[cfg(not(feature = "v0_2"))]
-            PluginApiVersion::V0_2 => return Err(PluginInitError::ApiMismatch(v0_2_disabled())),
-        };
+        let (plugin_instance, store, metadata) =
+            self.instantiate(api_version, engine, &component).await?;
 
         let store = concurrent_store::start_legacy_store(
             store,

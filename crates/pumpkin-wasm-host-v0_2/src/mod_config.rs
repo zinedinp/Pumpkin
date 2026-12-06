@@ -49,3 +49,19 @@ fn to_wit(value: ConfigValue) -> Option<Value> {
         },
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_keep_their_entry_type() {
+        let ints = ConfigValue::List(vec![ConfigValue::Int(1), ConfigValue::Int(2)]);
+        assert!(matches!(to_wit(ints), Some(Value::Integers(v)) if v == [1, 2]));
+        let empty = ConfigValue::List(Vec::new());
+        assert!(matches!(to_wit(empty), Some(Value::Texts(v)) if v.is_empty()));
+        let mixed = ConfigValue::List(vec![ConfigValue::Int(1), ConfigValue::Text("a".into())]);
+        assert!(to_wit(mixed).is_none());
+        assert!(matches!(to_wit(ConfigValue::Float(0.5)), Some(Value::Float(f)) if f == 0.5));
+    }
+}
