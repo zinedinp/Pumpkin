@@ -1,7 +1,12 @@
+// GENERATED from pumpkin-mod wit/server; do not edit. Regenerate: PUMPKIN_BLESS_WIT=1 cargo test -p pumpkin-wasm-host-v0_2 mod_server_wit
+package mod-server:config@0.2.0;
+
 /// The config values of the zip mod a module belongs to, as its
 /// `config.toml` declares them and `config/<id>.toml` sets them. A config
 /// screen that saves changes them at once.
-interface mod-config {
+///
+/// Client counterpart: `wit/client/config/config.wit`.
+interface config {
     /// An option's value. Choices, colours (`#rrggbb`) and keys are text.
     variant value {
         boolean(bool),
@@ -13,7 +18,6 @@ interface mod-config {
         floats(list<f64>),
     }
 
-    /// The value of option `id`; none for a plugin that is no mod's module
-    /// and for an option the mod does not have.
+    /// The value of option `id`; none for an option the mod does not have.
     get: func(id: string) -> option<value>;
 }

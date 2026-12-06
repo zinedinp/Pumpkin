@@ -3220,7 +3220,7 @@ dependencies = [
 [[package]]
 name = "pumpkin-mod"
 version = "0.3.0+26.3-26.60"
-source = "git+https://github.com/zinedinp/pumpkin-mod?branch=main#be10b6940f7c6bdbbfbc186478a5902fce9a3e70"
+source = "git+https://github.com/zinedinp/pumpkin-mod?branch=main#f2a2674017ac44828fd3b0dd246518257c21e160"
 dependencies = [
  "flate2",
  "hex",
@@ -3369,6 +3369,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "uuid",
  "wasm-encoder 0.263.0",
  "wasmtime",
  "wasmtime-wasi",
@@ -3452,6 +3453,8 @@ dependencies = [
  "tracing",
  "uuid",
  "wasmtime",
+ "wasmtime-wasi",
+ "wasmtime-wasi-http",
 ]
 
 [[package]]

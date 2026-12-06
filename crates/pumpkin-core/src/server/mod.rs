@@ -157,6 +157,8 @@ pub struct Server {
     pub tick_count: AtomicI32,
     /// The checks every client move passes; vanilla's by default.
     pub move_checks: ArcSwap<Vec<Arc<dyn crate::entity::player::move_check::MoveCheck>>>,
+    /// The mods' look panel lines (`melon:look`).
+    pub look_providers: ArcSwap<Vec<Arc<dyn crate::net::java::play::look::LookProvider>>>,
     /// Owns the server-wide tick profiling session used by `/debug`.
     pub(crate) debug_profiler: debug_profiler::DebugProfiler,
     /// The metrics recording session driven by `/perf`
@@ -394,6 +396,7 @@ impl Server {
             aggregated_tick_times_nanos: AtomicI64::new(0),
             tick_count: AtomicI32::new(0),
             move_checks: ArcSwap::from_pointee(crate::entity::player::move_check::vanilla_checks()),
+            look_providers: ArcSwap::from_pointee(Vec::new()),
             debug_profiler: debug_profiler::DebugProfiler::new(),
             perf_profiler: perf_profiler::PerfProfiler::default(),
             tasks: TaskTracker::new(),

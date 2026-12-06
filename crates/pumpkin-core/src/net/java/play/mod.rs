@@ -231,6 +231,7 @@ pub mod interact;
 pub mod jigsaw_generate;
 pub mod keep_alive;
 pub mod lock_difficulty;
+pub mod look;
 pub mod move_vehicle;
 pub mod paddle_boat;
 pub mod pick_item;

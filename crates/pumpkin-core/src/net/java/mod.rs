@@ -164,6 +164,8 @@ pub struct JavaClient {
     pub above_ground_vehicle_tick_count: AtomicI32,
     /// Vanilla `suspendFlushingOnServerThread`.
     suspend_flushing: Arc<AtomicBool>,
+    /// The `melon:look` handshake and the request in flight.
+    pub look: play::look::LookState,
 }
 
 impl JavaClient {
@@ -208,6 +210,7 @@ impl JavaClient {
             client_vehicle_is_floating: AtomicBool::new(false),
             above_ground_vehicle_tick_count: AtomicI32::new(0),
             suspend_flushing: Arc::new(AtomicBool::new(false)),
+            look: play::look::LookState::default(),
         }
     }
 
@@ -1235,6 +1238,8 @@ impl JavaClient {
                     player.handle_movement_payload(server, payload.data);
                 } else if channel_str == pumpkin_protocol::java::melon_swap::CHANNEL {
                     self.handle_swap_block(player, server, payload.data, &version)?;
+                } else if channel_str == pumpkin_protocol::java::melon_look::CHANNEL {
+                    self.handle_look_payload(player, server, payload.data);
                 } else if channel_str == "minecraft:register" {
                     if let Ok(channels_data) = std::str::from_utf8(payload.data) {
                         for ch in channels_data.split('\0') {

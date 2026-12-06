@@ -1,4 +1,6 @@
-use crate::pumpkin::plugin::mod_config::{Host, Value};
+//! `mod-server:config/config`: the config values of the module's zip mod.
+
+use crate::mod_api::mod_server::config::config::{Host, Value};
 use pumpkin_mod::config::Value as ConfigValue;
 use pumpkin_wasm_host_common::state::PluginHostState;
 

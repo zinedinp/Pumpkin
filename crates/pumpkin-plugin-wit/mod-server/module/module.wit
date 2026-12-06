@@ -1,0 +1,15 @@
+// GENERATED from pumpkin-mod wit/server; do not edit. Regenerate: PUMPKIN_BLESS_WIT=1 cargo test -p pumpkin-wasm-host-v0_2 mod_server_wit
+package mod-server:module@0.2.0;
+
+/// A zip mod's server module. Everything a Pumpkin plugin can do comes from
+/// the plugin API (`pumpkin:plugin@0.2.0`): `pumpkin-mod-server` forwards
+/// it. This world adds only what belongs to the mod.
+world module {
+    import mod-server:config/config@0.2.0;
+}
+
+/// A server module that adds look panel lines.
+world look-provider {
+    include module;
+    export mod-server:look/provider@0.2.0;
+}

@@ -16,8 +16,6 @@ world plugin {
 
     /// Provides logging capabilities to the plugin.
     import logging;
-    /// The config values of the zip mod the module belongs to.
-    import mod-config;
     /// Provides GUI creation and management.
     import gui;
     /// Provides scoreboard management.

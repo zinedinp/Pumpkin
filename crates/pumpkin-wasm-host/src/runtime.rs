@@ -4,6 +4,7 @@ use std::{any::Any, fs, net::SocketAddr, path::Path, sync::Arc};
 use wasmtime::{Cache, CacheConfig, Engine, component::Component, component::Linker};
 use wasmtime_wasi::{FsPerms, WasiCtxBuilder, sockets::SocketAddrUse};
 
+use pumpkin_core::net::java::play::look::LookProvider;
 use pumpkin_core::plugin::{Context, PluginMetadata, cache::calculate_hash_for_bytes, permissions};
 use pumpkin_plugin_runtime::RuntimeSpawner;
 use pumpkin_wasm_host_common::{
@@ -146,14 +147,8 @@ impl PluginRuntime {
         api_version: PluginApiVersion,
         engine: &Engine,
         component: &Component,
-    ) -> Result<
-        (
-            Arc<dyn Any + Send + Sync>,
-            wasmtime::Store<PluginHostState>,
-            PluginMetadata,
-        ),
-        PluginInitError,
-    > {
+        mod_id: Option<String>,
+    ) -> Result<Instantiated, PluginInitError> {
         match api_version {
             PluginApiVersion::V0_1 => {
                 let instance_pre = self
@@ -170,11 +165,14 @@ impl PluginRuntime {
                     &self.legacy_sync_reentry,
                 )
                 .await?;
-                Ok((
-                    Arc::new(plugin) as Arc<dyn Any + Send + Sync>,
+                // The v0.1 world has no mod API, so `mod_id` goes unused.
+                drop(mod_id);
+                Ok(Instantiated {
+                    plugin: Arc::new(plugin),
                     store,
                     metadata,
-                ))
+                    look: None,
+                })
             }
             #[cfg(feature = "v0_2")]
             PluginApiVersion::V0_2 => {
@@ -186,28 +184,38 @@ impl PluginRuntime {
                 let plugin_pre = pumpkin_wasm_host_v0_2::prepare_plugin(&instance_pre)
                     .map_err(PluginInitError::ApiMismatch)?;
 
-                let (plugin, store, metadata) = pumpkin_wasm_host_v0_2::init_plugin(
+                let loaded = pumpkin_wasm_host_v0_2::init_plugin(
                     engine,
                     plugin_pre,
                     &self.legacy_sync_reentry,
+                    mod_id,
                 )
                 .await?;
-                Ok((
-                    Arc::new(plugin) as Arc<dyn Any + Send + Sync>,
-                    store,
-                    metadata,
-                ))
+                Ok(Instantiated {
+                    plugin: Arc::new(loaded.plugin),
+                    store: loaded.store,
+                    metadata: loaded.metadata,
+                    look: loaded.look,
+                })
             }
             #[cfg(not(feature = "v0_2"))]
             PluginApiVersion::V0_2 => Err(PluginInitError::ApiMismatch(v0_2_disabled())),
         }
     }
 
+    /// Loads a plugin; for a zip mod's module also its look provider, if it exports one.
     pub async fn init_plugin<P: AsRef<Path>>(
         &self,
         path: P,
         verify_signatures: bool,
-    ) -> Result<(Arc<WasmPlugin>, PluginMetadata), PluginInitError> {
+    ) -> Result<
+        (
+            Arc<WasmPlugin>,
+            PluginMetadata,
+            Option<Arc<dyn LookProvider>>,
+        ),
+        PluginInitError,
+    > {
         let wasm_bytes = std::fs::read(&path).map_err(PluginInitError::FileReadFailed)?;
         let marketplace_metadata = maybe_verify_wasm_plugin(
             &wasm_bytes,
@@ -228,8 +236,15 @@ impl PluginRuntime {
         let engine = self.engine(api_version);
         let component = load_component(engine, &wasm_bytes, &self.cache_dir)?;
 
-        let (plugin_instance, store, metadata) =
-            self.instantiate(api_version, engine, &component).await?;
+        let mod_id = pumpkin_mod::live::plugin_mod(path.as_ref());
+        let Instantiated {
+            plugin: plugin_instance,
+            store,
+            metadata,
+            look,
+        } = self
+            .instantiate(api_version, engine, &component, mod_id.clone())
+            .await?;
 
         let store = concurrent_store::start_legacy_store(
             store,
@@ -250,13 +265,15 @@ impl PluginRuntime {
             task_scheduler: Arc::clone(&self.task_scheduler),
         });
         let weak_plugin = Arc::downgrade(&wasm_plugin);
-        let mod_id = pumpkin_mod::live::plugin_mod(path.as_ref());
+        let look = look.map(|export| {
+            let source = mod_id.unwrap_or_else(|| metadata.name.clone());
+            crate::look::provider(weak_plugin.clone(), source, export)
+        });
         wasm_plugin
             .store
             .call(move |state| {
                 state.plugin = Some(weak_plugin);
                 state.marketplace_metadata = marketplace_metadata;
-                state.mod_id = mod_id;
             })
             .await
             .map_err(PluginInitError::InstantiationFailed)?;
@@ -271,8 +288,17 @@ impl PluginRuntime {
             "Loaded Wasm plugin with synchronous compatibility policy"
         );
 
-        Ok((wasm_plugin, metadata))
+        Ok((wasm_plugin, metadata, look))
     }
+}
+
+/// What instantiating a plugin of either API version yields.
+struct Instantiated {
+    /// The guest exports, as generated for the API version.
+    plugin: Arc<dyn Any + Send + Sync>,
+    store: wasmtime::Store<PluginHostState>,
+    metadata: PluginMetadata,
+    look: Option<crate::look::Export>,
 }
 
 fn maybe_verify_wasm_plugin<T, F>(

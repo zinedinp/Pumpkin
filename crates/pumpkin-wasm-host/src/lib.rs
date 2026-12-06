@@ -6,6 +6,7 @@
 
 use std::{any::Any, path::Path, sync::Arc};
 
+use pumpkin_core::net::java::play::look::{self as server_look, LookProvider};
 use pumpkin_core::server::Server;
 use pumpkin_wasm_host_common::{
     concurrent_store::{LegacySyncReentry, TokioSpawner},
@@ -21,25 +22,38 @@ use pumpkin_core::plugin::{
     loader::{LoaderError, PluginLoadFuture, PluginLoader, PluginUnloadFuture},
 };
 
+mod look;
 mod runtime;
 mod scheduler;
 
 /// The plugin handed to the plugin manager for a loaded wasm plugin.
-struct WasmPluginHandle(Arc<WasmPlugin>);
+struct WasmPluginHandle {
+    plugin: Arc<WasmPlugin>,
+    /// The module's look lines, registered with the server while loaded.
+    look: Option<Arc<dyn LookProvider>>,
+}
 
 impl Plugin for WasmPluginHandle {
     fn on_load(&self, context: Arc<Context>) -> PluginFuture<'_, Result<(), String>> {
         Box::pin(async move {
-            runtime::on_load(&self.0, context)
+            let server = Arc::clone(&context.server);
+            runtime::on_load(&self.plugin, context)
                 .await
                 .map_err(|err| err.to_string())
-                .flatten()
+                .flatten()?;
+            if let Some(look) = &self.look {
+                server_look::register_provider(&server, look);
+            }
+            Ok(())
         })
     }
 
     fn on_unload(&self, context: Arc<Context>) -> PluginFuture<'_, Result<(), String>> {
         Box::pin(async move {
-            runtime::on_unload(&self.0, context)
+            if let Some(look) = &self.look {
+                server_look::unregister_provider(&context.server, look);
+            }
+            runtime::on_unload(&self.plugin, context)
                 .await
                 .map_err(|err| err.to_string())
                 .flatten()
@@ -54,7 +68,7 @@ impl Plugin for WasmPluginHandle {
         let sender_own = sender.to_owned();
         let message_own = message.to_owned();
         Box::pin(async move {
-            runtime::handle_ipc_message(&self.0, &sender_own, &message_own)
+            runtime::handle_ipc_message(&self.plugin, &sender_own, &message_own)
                 .await
                 .map_err(|err| err.to_string())
                 .flatten()
@@ -97,7 +111,7 @@ impl PluginLoader for WasmPluginLoader {
                 spawner,
             )
             .map_err(|error| LoaderError::WasmInitializationError(Box::new(error)))?;
-            let (plugin, metadata) = runtime
+            let (plugin, metadata, look) = runtime
                 .init_plugin(&path, self.verify_signatures)
                 .await
                 .map_err(|error| LoaderError::WasmInitializationError(Box::new(error)))?;
@@ -108,7 +122,7 @@ impl PluginLoader for WasmPluginLoader {
                 .unwrap_or_else(|| "wasm".to_string());
 
             Ok((
-                Arc::new(WasmPluginHandle(plugin)) as Arc<dyn Plugin>,
+                Arc::new(WasmPluginHandle { plugin, look }) as Arc<dyn Plugin>,
                 metadata,
                 Box::new(language) as Box<dyn Any + Send + Sync>,
             ))

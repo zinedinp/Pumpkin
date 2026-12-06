@@ -31,5 +31,9 @@ tracing.workspace = true
 uuid.workspace = true
 wasmtime = { workspace = true }
 
+[dev-dependencies]
+wasmtime-wasi.workspace = true
+wasmtime-wasi-http.workspace = true
+
 [lints]
 workspace = true
