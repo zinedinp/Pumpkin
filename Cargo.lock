@@ -3220,7 +3220,7 @@ dependencies = [
 [[package]]
 name = "pumpkin-mod"
 version = "0.3.0+26.3-26.60"
-source = "git+https://github.com/zinedinp/pumpkin-mod?branch=main#ceb82ea2b7755461af5277a1c6c81339e4e1ba0d"
+source = "git+https://github.com/zinedinp/pumpkin-mod?branch=main#4d0b89f1803f8eaa431f2b1a1038a77a997acbbf"
 dependencies = [
  "flate2",
  "hex",
