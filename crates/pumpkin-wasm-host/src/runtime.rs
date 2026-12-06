@@ -232,11 +232,13 @@ impl PluginRuntime {
             task_scheduler: Arc::clone(&self.task_scheduler),
         });
         let weak_plugin = Arc::downgrade(&wasm_plugin);
+        let mod_id = pumpkin_mod::live::plugin_mod(path.as_ref());
         wasm_plugin
             .store
             .call(move |state| {
                 state.plugin = Some(weak_plugin);
                 state.marketplace_metadata = marketplace_metadata;
+                state.mod_id = mod_id;
             })
             .await
             .map_err(PluginInitError::InstantiationFailed)?;

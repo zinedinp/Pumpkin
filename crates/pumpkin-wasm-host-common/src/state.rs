@@ -133,6 +133,8 @@ pub struct PluginHostState {
     pub server: Option<Arc<Server>>,
     pub permissions: Vec<String>,
     pub name: Option<String>,
+    /// The zip mod this plugin is a module of.
+    pub mod_id: Option<String>,
     pub marketplace_metadata: Option<crate::signature::PumpkinMetadata>,
 }
 
@@ -159,6 +161,7 @@ impl PluginHostState {
             server: None,
             permissions: Vec::new(),
             name: None,
+            mod_id: None,
             marketplace_metadata: None,
         }
     }

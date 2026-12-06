@@ -3220,7 +3220,6 @@ dependencies = [
 [[package]]
 name = "pumpkin-mod"
 version = "0.3.0+26.3-26.60"
-source = "git+https://github.com/zinedinp/pumpkin-mod?branch=main#cb189e9d33dfcf18a611c592dd39dd629c193f65"
 dependencies = [
  "flate2",
  "hex",
@@ -3361,6 +3360,7 @@ name = "pumpkin-wasm-host"
 version = "0.2.2+26.3-26.63"
 dependencies = [
  "pumpkin-core",
+ "pumpkin-mod",
  "pumpkin-plugin-runtime",
  "pumpkin-wasm-host-common",
  "pumpkin-wasm-host-v0_1",
@@ -3437,6 +3437,7 @@ dependencies = [
  "pumpkin-data",
  "pumpkin-inventory",
  "pumpkin-macros",
+ "pumpkin-mod",
  "pumpkin-nbt",
  "pumpkin-protocol",
  "pumpkin-util",

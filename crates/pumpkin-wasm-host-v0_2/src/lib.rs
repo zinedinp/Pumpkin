@@ -38,6 +38,7 @@ pub mod java_dialogs;
 pub mod living_entity;
 pub mod logging;
 pub mod mob;
+pub mod mod_config;
 pub mod permission;
 pub mod player;
 pub mod recipe;
