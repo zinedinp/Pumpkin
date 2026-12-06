@@ -31,3 +31,22 @@ impl ClientPacket for CPlaceGhostRecipe<'_> {
         Ok(())
     }
 }
+
+/// `ClientboundPlaceGhostRecipePacket`: the recipe the player can't craft,
+/// shown in the grid (a `RecipeDisplay`, not an id).
+#[java_packet(PLACE_GHOST_RECIPE)]
+pub struct CPlaceGhostRecipeDisplay<'a> {
+    pub window_id: u8,
+    pub recipe: super::GhostRecipe<'a>,
+}
+
+impl ClientPacket for CPlaceGhostRecipeDisplay<'_> {
+    fn write_packet_data(
+        &self,
+        mut write: impl std::io::Write,
+        version: &JavaMinecraftVersion,
+    ) -> Result<(), crate::ser::WritingError> {
+        write.write_container_id(&crate::VarInt(i32::from(self.window_id)), version)?;
+        super::write_recipe_display(&mut write, *version, self.recipe)
+    }
+}

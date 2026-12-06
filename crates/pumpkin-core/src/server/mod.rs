@@ -660,6 +660,14 @@ impl Server {
         let dynamic_recipes = self.recipe_manager.get_dynamic_recipes_internal();
         for player in self.get_all_players() {
             if let crate::net::ClientPlatform::Java(java_client) = player.client.as_ref() {
+                let sets = pumpkin_protocol::java::client::play::CUpdateRecipeSets {
+                    dynamic_recipes: &dynamic_recipes,
+                };
+                if java_client.version.load() >= pumpkin_util::version::JavaMinecraftVersion::V_1_21_2
+                    && let Ok(data) = java_client.serialize_packet(&sets)
+                {
+                    java_client.try_enqueue_packet(data);
+                }
                 let add_packet = pumpkin_protocol::java::client::play::CRecipeBookAdd::new(
                     true,
                     &dynamic_recipes,

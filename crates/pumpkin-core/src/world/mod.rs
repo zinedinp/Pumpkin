@@ -4542,11 +4542,28 @@ impl World {
         self.send_player_equipment(player);
         player.send_equipment_attributes();
 
+        // `PlayerList.placeNewPlayer`: what furnaces, smithing tables and
+        // stonecutters take, before the recipe book.
+        if let crate::net::ClientPlatform::Java(java_client) = player.client.as_ref()
+            && java_client.version.load() >= JavaMinecraftVersion::V_1_21_2
+        {
+            let dynamic_recipes = server.recipe_manager.get_dynamic_recipes();
+            let sets = pumpkin_protocol::java::client::play::CUpdateRecipeSets {
+                dynamic_recipes: &dynamic_recipes,
+            };
+            if let Ok(data) = java_client.serialize_packet(&sets) {
+                java_client.send_packet_now(data).await;
+            }
+        }
         if let crate::net::ClientPlatform::Java(java_client) = player.client.as_ref()
             && server.advanced_config.recipe.send_recipes
             && java_client.version.load() >= JavaMinecraftVersion::V_1_21_2
         {
-            let settings_packet = CRecipeBookSettings::default_closed();
+            let settings_packet = CRecipeBookSettings::from_bits(
+                player
+                    .recipe_book_settings
+                    .load(std::sync::atomic::Ordering::Relaxed),
+            );
             if let Ok(data) = java_client.serialize_packet(&settings_packet) {
                 java_client.send_packet_now(data).await;
             }

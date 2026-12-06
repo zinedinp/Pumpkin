@@ -23,6 +23,22 @@ pub struct CRecipeBookSettings {
 }
 
 impl CRecipeBookSettings {
+    /// From flag bits: `1 << (2 * book)` open, `1 << (2 * book + 1)`
+    /// filtering, books in `RecipeBookType` order.
+    #[must_use]
+    pub const fn from_bits(bits: u8) -> Self {
+        Self {
+            crafting_open: bits & 1 != 0,
+            crafting_filtering: bits & 2 != 0,
+            furnace_open: bits & 4 != 0,
+            furnace_filtering: bits & 8 != 0,
+            blast_furnace_open: bits & 16 != 0,
+            blast_furnace_filtering: bits & 32 != 0,
+            smoker_open: bits & 64 != 0,
+            smoker_filtering: bits & 128 != 0,
+        }
+    }
+
     #[must_use]
     pub const fn default_closed() -> Self {
         Self {

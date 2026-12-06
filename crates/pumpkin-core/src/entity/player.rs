@@ -596,6 +596,18 @@ pub enum SpamType {
 /// Center chunk and levels of the view and simulation tickets a player holds.
 pub type HeldChunkTickets = (Vector2<i32>, Option<i8>, Option<i8>);
 
+/// `RecipeBookSettings.write`'s keys, in [`Player::recipe_book_settings`] bit order.
+const RECIPE_BOOK_SETTING_KEYS: [&str; 8] = [
+    "isGuiOpen",
+    "isFilteringCraftable",
+    "isFurnaceGuiOpen",
+    "isFurnaceFilteringCraftable",
+    "isBlastingFurnaceGuiOpen",
+    "isBlastingFurnaceFilteringCraftable",
+    "isSmokerGuiOpen",
+    "isSmokerFilteringCraftable",
+];
+
 #[repr(C)]
 pub struct Player {
     /// The underlying living entity object that represents the player.
@@ -750,6 +762,9 @@ pub struct Player {
     pub fishing_bobber: AtomicI32,
     pub bedrock_skin: arc_swap::ArcSwap<pumpkin_protocol::bedrock::client::Skin>,
     pub seen_credits: AtomicBool,
+    /// The recipe books' open and filtering flags (`RecipeBookSettings`),
+    /// as `CRecipeBookSettings::from_bits` reads them.
+    pub recipe_book_settings: AtomicU8,
     pub warden_spawn_tracker: std::sync::Mutex<WardenSpawnTracker>,
     pub score: AtomicI32,
     pub spawn_extra_particles_on_fall: AtomicBool,
@@ -1096,6 +1111,7 @@ impl Player {
             fishing_bobber: AtomicI32::new(-1),
             bedrock_skin: ArcSwap::new(Arc::new(bedrock_skin)),
             seen_credits: AtomicBool::new(false),
+            recipe_book_settings: AtomicU8::new(0),
             warden_spawn_tracker: std::sync::Mutex::new(WardenSpawnTracker::default()),
             score: AtomicI32::new(0),
             spawn_extra_particles_on_fall: AtomicBool::new(false),
@@ -8672,6 +8688,12 @@ impl EntityBase for Player {
         }
 
         nbt.put_bool("seenCredits", self.seen_credits.load(Ordering::Relaxed));
+        let book = self.recipe_book_settings.load(Ordering::Relaxed);
+        let mut recipe_book = NbtCompound::new();
+        for (bit, key) in RECIPE_BOOK_SETTING_KEYS.iter().enumerate() {
+            recipe_book.put_bool(key, book & (1 << bit) != 0);
+        }
+        nbt.put_compound("recipeBook", recipe_book);
         nbt.put_compound(
             "warden_spawn_tracker",
             self.warden_spawn_tracker
@@ -8810,6 +8832,14 @@ impl EntityBase for Player {
             nbt.get_bool("seenCredits").unwrap_or(false),
             Ordering::Relaxed,
         );
+        if let Some(recipe_book) = nbt.get_compound("recipeBook") {
+            let bits = RECIPE_BOOK_SETTING_KEYS
+                .iter()
+                .enumerate()
+                .filter(|(_, key)| recipe_book.get_bool(key).unwrap_or(false))
+                .fold(0u8, |bits, (bit, _)| bits | (1 << bit));
+            self.recipe_book_settings.store(bits, Ordering::Relaxed);
+        }
         *self
             .warden_spawn_tracker
             .lock()
