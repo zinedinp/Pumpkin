@@ -38,6 +38,7 @@ use crate::data_component_impl::{
 use crate::item::Item;
 use crate::{Block, BlockId, BlockState, BlockStateId};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use std::borrow::Cow;
 use std::cell::UnsafeCell;
 use std::path::Path;
@@ -328,6 +329,27 @@ pub fn extra_state_ids() -> Vec<u16> {
     lock().iter().map(|e| e.state.id.as_u16()).collect()
 }
 
+/// Rewrites a mod data file's JSON before it is read; the mod host fills in
+/// config values with it. An error skips the file.
+pub type JsonHook = fn(&Path, &mut serde_json::Value) -> Result<(), String>;
+
+static JSON_HOOK: OnceLock<JsonHook> = OnceLock::new();
+
+/// Sets the [`JsonHook`]; only the first call counts.
+pub fn set_json_hook(hook: JsonHook) {
+    let _ = JSON_HOOK.set(hook);
+}
+
+/// A mod data file, passed through the [`JsonHook`].
+pub(crate) fn read_data_file<T: DeserializeOwned>(path: &Path) -> Result<T, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let mut value: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    if let Some(hook) = JSON_HOOK.get() {
+        hook(path, &mut value)?;
+    }
+    serde_json::from_value(value).map_err(|e| e.to_string())
+}
+
 /// `data/<ns>/blocks/*.json`: an id, a name, and the rest of a
 /// [`BlockSpec`] (every field optional).
 #[derive(Deserialize)]
@@ -367,10 +389,7 @@ fn data_files(dir: &Path, kind: &str) -> Vec<std::path::PathBuf> {
 /// `data/<ns>/movements/*.json` from an extracted zip-mod folder.
 pub fn load_extracted_dir(dir: &Path) {
     for path in data_files(dir, "blocks") {
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        let file = match serde_json::from_str::<BlockFile>(&text) {
+        let file = match read_data_file::<BlockFile>(&path) {
             Ok(file) => file,
             Err(e) => {
                 // pumpkin-data has no logger; a skipped mod block must still show.

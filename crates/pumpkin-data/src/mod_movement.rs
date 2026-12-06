@@ -90,9 +90,7 @@ pub fn movements() -> Vec<MovementSpec> {
 
 /// Registers one `data/<ns>/movements/*.json`.
 pub(crate) fn load_file(path: &Path) {
-    let parsed = std::fs::read_to_string(path)
-        .map_err(|e| e.to_string())
-        .and_then(|text| serde_json::from_str::<MovementSpec>(&text).map_err(|e| e.to_string()))
+    let parsed = crate::mod_registry::read_data_file::<MovementSpec>(path)
         .and_then(|spec| register_movement(spec).map_err(|e| format!("{e:?}")));
     if let Err(e) = parsed {
         // pumpkin-data has no logger; a skipped mod movement must still show.

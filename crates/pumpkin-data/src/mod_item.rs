@@ -168,9 +168,8 @@ pub(crate) fn load_dir(files: Vec<std::path::PathBuf>) {
 }
 
 fn load_file(path: &Path) -> Result<&'static Item, ItemError> {
-    let text = std::fs::read_to_string(path).map_err(|e| ItemError::Unreadable(e.to_string()))?;
     let file: ItemFile =
-        serde_json::from_str(&text).map_err(|e| ItemError::Unreadable(e.to_string()))?;
+        crate::mod_registry::read_data_file(path).map_err(ItemError::Unreadable)?;
     register(&file)
 }
 
