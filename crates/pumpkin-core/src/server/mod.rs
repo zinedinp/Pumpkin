@@ -666,7 +666,8 @@ impl Server {
                 let sets = pumpkin_protocol::java::client::play::CUpdateRecipeSets {
                     dynamic_recipes: &dynamic_recipes,
                 };
-                if java_client.version.load() >= pumpkin_util::version::JavaMinecraftVersion::V_1_21_2
+                if java_client.version.load()
+                    >= pumpkin_util::version::JavaMinecraftVersion::V_1_21_2
                     && let Ok(data) = java_client.serialize_packet(&sets)
                 {
                     java_client.try_enqueue_packet(data);

@@ -238,7 +238,10 @@ fn components(file: &ItemFile) -> Result<Components, ItemError> {
             .ok()
             .filter(|&d| d > 0)
             .ok_or(ItemError::BadValue("durability must be 1 or more"))?;
-        list.push((DataComponent::MaxDamage, Box::new(MaxDamageImpl { max_damage })));
+        list.push((
+            DataComponent::MaxDamage,
+            Box::new(MaxDamageImpl { max_damage }),
+        ));
     }
     if let Some(weapon) = &file.weapon {
         if !(weapon.attack_damage >= 0.0 && weapon.attack_speed > 0.0) {
@@ -246,7 +249,10 @@ fn components(file: &ItemFile) -> Result<Components, ItemError> {
                 "weapon: attack_damage >= 0 and attack_speed > 0",
             ));
         }
-        list.push((DataComponent::AttributeModifiers, Box::new(weapon_modifiers(weapon)?)));
+        list.push((
+            DataComponent::AttributeModifiers,
+            Box::new(weapon_modifiers(weapon)?),
+        ));
         list.push((
             DataComponent::Weapon,
             Box::new(WeaponImpl {
@@ -273,9 +279,8 @@ fn components(file: &ItemFile) -> Result<Components, ItemError> {
 
 /// What vanilla gives a sword: main-hand modifiers on the base values.
 fn weapon_modifiers(weapon: &WeaponSpec) -> Result<AttributeModifiersImpl, ItemError> {
-    let attribute = |name| {
-        attribute_from_name(name).ok_or(ItemError::BadValue("attack attributes missing"))
-    };
+    let attribute =
+        |name| attribute_from_name(name).ok_or(ItemError::BadValue("attack attributes missing"));
     let (damage, speed) = (
         attribute("minecraft:attack_damage")?,
         attribute("minecraft:attack_speed")?,
@@ -290,8 +295,16 @@ fn weapon_modifiers(weapon: &WeaponSpec) -> Result<AttributeModifiersImpl, ItemE
     };
     Ok(AttributeModifiersImpl {
         attribute_modifiers: Cow::Owned(vec![
-            modifier(damage, DAMAGE_MODIFIER, weapon.attack_damage - BASE_ATTACK_DAMAGE),
-            modifier(speed, SPEED_MODIFIER, weapon.attack_speed - BASE_ATTACK_SPEED),
+            modifier(
+                damage,
+                DAMAGE_MODIFIER,
+                weapon.attack_damage - BASE_ATTACK_DAMAGE,
+            ),
+            modifier(
+                speed,
+                SPEED_MODIFIER,
+                weapon.attack_speed - BASE_ATTACK_SPEED,
+            ),
         ]),
     })
 }
@@ -349,8 +362,14 @@ mod tests {
             }"#,
         )
         .unwrap();
-        assert_eq!(Item::from_registry_key("probe:longsword").map(|i| i.id), Some(item.id));
-        assert_eq!(Item::from_id(item.id).map(|i| i.registry_key), Some("probe:longsword"));
+        assert_eq!(
+            Item::from_registry_key("probe:longsword").map(|i| i.id),
+            Some(item.id)
+        );
+        assert_eq!(
+            Item::from_id(item.id).map(|i| i.registry_key),
+            Some("probe:longsword")
+        );
         assert!(traits(item).two_handed);
         assert!(!traits(&Item::DIAMOND_SWORD).two_handed);
         let stack = component::<MaxStackSizeImpl>(item, DataComponent::MaxStackSize).unwrap();
@@ -359,8 +378,15 @@ mod tests {
         assert_eq!(damage.max_damage, 900);
         let modifiers =
             component::<AttributeModifiersImpl>(item, DataComponent::AttributeModifiers).unwrap();
-        let amounts: Vec<f64> = modifiers.attribute_modifiers.iter().map(|m| m.amount).collect();
-        assert!((amounts[0] - 8.0).abs() < 1e-9 && (amounts[1] + 2.8).abs() < 1e-9, "{amounts:?}");
+        let amounts: Vec<f64> = modifiers
+            .attribute_modifiers
+            .iter()
+            .map(|m| m.amount)
+            .collect();
+        assert!(
+            (amounts[0] - 8.0).abs() < 1e-9 && (amounts[1] + 2.8).abs() < 1e-9,
+            "{amounts:?}"
+        );
     }
 
     #[test]
@@ -378,7 +404,10 @@ mod tests {
         let damage = component::<MaxDamageImpl>(item, DataComponent::MaxDamage).unwrap();
         assert_eq!(damage.max_damage, 250);
         assert_eq!(
-            item.components.iter().filter(|(c, _)| *c == DataComponent::MaxDamage).count(),
+            item.components
+                .iter()
+                .filter(|(c, _)| *c == DataComponent::MaxDamage)
+                .count(),
             1
         );
     }
@@ -438,9 +467,18 @@ mod tests {
     #[test]
     fn bad_files_are_named() {
         for (json, error) in [
-            (r#"{"id": "probe:a", "components": {"minecraft:nope": 1}}"#, "no data component"),
-            (r#"{"id": "probe:b", "components": {"minecraft:max_damage": "x"}}"#, "does not read"),
-            (r#"{"id": "probe:c", "weapon": {"attack_damage": 3.0, "attack_speed": 0.0}}"#, "attack_speed"),
+            (
+                r#"{"id": "probe:a", "components": {"minecraft:nope": 1}}"#,
+                "no data component",
+            ),
+            (
+                r#"{"id": "probe:b", "components": {"minecraft:max_damage": "x"}}"#,
+                "does not read",
+            ),
+            (
+                r#"{"id": "probe:c", "weapon": {"attack_damage": 3.0, "attack_speed": 0.0}}"#,
+                "attack_speed",
+            ),
             (r#"{"id": "probe:d", "two_hands": true}"#, "unreadable"),
         ] {
             let e = register_json(json).unwrap_err().to_string();

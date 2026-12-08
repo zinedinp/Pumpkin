@@ -431,9 +431,10 @@ mod tests {
     /// `MEASURE_LIGHT_REGIONS=<world>/dimensions/minecraft/overworld/region`.
     #[test]
     #[ignore = "measures a saved world"]
+    #[expect(clippy::print_stdout, reason = "the measurement is the output")]
     fn measure_light_arrays() {
+        use crate::chunk::ChunkData;
         use crate::chunk::format::LightContainer;
-        use crate::chunk::{ChunkData, io::Dirtiable as _};
         let dir = std::env::var("MEASURE_LIGHT_REGIONS").expect("MEASURE_LIGHT_REGIONS");
         let (mut chunks, mut written, mut kept) = (0usize, 0usize, 0usize);
         for entry in std::fs::read_dir(dir).unwrap() {
@@ -452,12 +453,12 @@ mod tests {
                     continue;
                 };
                 let bytes = PumpFile::decode_chunk(raw).unwrap();
-                let pos = Vector2::new(rx * 32 + (index % 32) as i32, rz * 32 + (index / 32) as i32);
+                let pos =
+                    Vector2::new(rx * 32 + (index % 32) as i32, rz * 32 + (index / 32) as i32);
                 let Ok(chunk) = <ChunkData as SingleChunkDataSerializer>::from_bytes(&bytes, pos)
                 else {
                     continue;
                 };
-                let _ = chunk.is_dirty();
                 chunks += 1;
                 let light = chunk.light_engine.lock().unwrap();
                 for layer in light.sky_light.iter().chain(light.block_light.iter()) {
