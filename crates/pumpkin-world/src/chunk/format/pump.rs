@@ -427,6 +427,52 @@ mod tests {
         }
     }
 
+    /// How many light arrays a saved world's chunks keep once loaded:
+    /// `MEASURE_LIGHT_REGIONS=<world>/dimensions/minecraft/overworld/region`.
+    #[test]
+    #[ignore = "measures a saved world"]
+    fn measure_light_arrays() {
+        use crate::chunk::format::LightContainer;
+        use crate::chunk::{ChunkData, io::Dirtiable as _};
+        let dir = std::env::var("MEASURE_LIGHT_REGIONS").expect("MEASURE_LIGHT_REGIONS");
+        let (mut chunks, mut written, mut kept) = (0usize, 0usize, 0usize);
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let Some((rx, rz)) = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_prefix("r.")?.strip_suffix(".pump")?.split_once('.'))
+                .and_then(|(x, z)| Some((x.parse::<i32>().ok()?, z.parse::<i32>().ok()?)))
+            else {
+                continue;
+            };
+            let region = PumpFile::open(&path, Vector2::new(rx, rz)).unwrap();
+            for index in 0..CHUNK_COUNT {
+                let Ok(Some(raw)) = region.read_chunk(index) else {
+                    continue;
+                };
+                let bytes = PumpFile::decode_chunk(raw).unwrap();
+                let pos = Vector2::new(rx * 32 + (index % 32) as i32, rz * 32 + (index / 32) as i32);
+                let Ok(chunk) = <ChunkData as SingleChunkDataSerializer>::from_bytes(&bytes, pos)
+                else {
+                    continue;
+                };
+                let _ = chunk.is_dirty();
+                chunks += 1;
+                let light = chunk.light_engine.lock().unwrap();
+                for layer in light.sky_light.iter().chain(light.block_light.iter()) {
+                    written += usize::from(layer.bytes().is_some());
+                    kept += usize::from(matches!(layer, LightContainer::Full(_)));
+                }
+            }
+        }
+        println!(
+            "{chunks} chunks: {written} light arrays written ({:.1} MiB), {kept} kept ({:.1} MiB)",
+            written as f64 * 2056.0 / 1048576.0,
+            kept as f64 * 2056.0 / 1048576.0
+        );
+    }
+
     #[test]
     fn pump_file_roundtrip() {
         let temp_dir = TempDir::new().unwrap();

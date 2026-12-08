@@ -364,10 +364,10 @@ impl ChunkData {
                     // short array from disk is dropped instead of stored.
                     block_lights[index] = block_light
                         .filter(|data| data.len() == LightContainer::ARRAY_SIZE)
-                        .map_or(LightContainer::Empty(0), LightContainer::Full);
+                        .map_or(LightContainer::Empty(0), LightContainer::from_data);
                     sky_lights[index] = sky_light
                         .filter(|data| data.len() == LightContainer::ARRAY_SIZE)
-                        .map_or(LightContainer::Empty(0), LightContainer::Full);
+                        .map_or(LightContainer::Empty(0), LightContainer::from_data);
 
                     if let Some(bs_compound) = section_compound.get_compound("block_states") {
                         let data = bs_compound
@@ -529,10 +529,7 @@ impl ChunkData {
         use pumpkin_nbt::tag::NbtTag;
 
         fn extract_light_ref(light: Option<&LightContainer>) -> Option<&[u8]> {
-            match light {
-                Some(LightContainer::Full(data)) => Some(data.as_ref()),
-                _ => None,
-            }
+            light.and_then(LightContainer::bytes)
         }
 
         let is_light_correct = self
@@ -850,18 +847,16 @@ impl ChunkData {
             block_lock[i].write_pump_binary(&mut out);
             biome_lock[i].write_pump_binary(&mut out);
 
-            let bl = match light_lock.block_light.get(i) {
-                Some(LightContainer::Full(data)) if data.len() == LightContainer::ARRAY_SIZE => {
-                    Some(data.as_ref())
-                }
-                _ => None,
-            };
-            let sl = match light_lock.sky_light.get(i) {
-                Some(LightContainer::Full(data)) if data.len() == LightContainer::ARRAY_SIZE => {
-                    Some(data.as_ref())
-                }
-                _ => None,
-            };
+            let bl = light_lock
+                .block_light
+                .get(i)
+                .and_then(LightContainer::bytes)
+                .filter(|data| data.len() == LightContainer::ARRAY_SIZE);
+            let sl = light_lock
+                .sky_light
+                .get(i)
+                .and_then(LightContainer::bytes)
+                .filter(|data| data.len() == LightContainer::ARRAY_SIZE);
             let mut light_flags = 0u8;
             if bl.is_some() {
                 light_flags |= 1;
@@ -1034,7 +1029,7 @@ impl ChunkData {
                 }
                 let data: Box<[u8]> = buf[..LightContainer::ARRAY_SIZE].into();
                 buf.advance(LightContainer::ARRAY_SIZE);
-                LightContainer::Full(data)
+                LightContainer::from_data(data)
             } else {
                 LightContainer::Empty(0)
             };
@@ -1046,7 +1041,7 @@ impl ChunkData {
                 }
                 let data: Box<[u8]> = buf[..LightContainer::ARRAY_SIZE].into();
                 buf.advance(LightContainer::ARRAY_SIZE);
-                LightContainer::Full(data)
+                LightContainer::from_data(data)
             } else {
                 LightContainer::Empty(0)
             };
@@ -1414,11 +1409,25 @@ pub struct ChunkSectionBlockStates {
     pub(crate) palette: Box<[BlockStateId]>,
 }
 
+/// One section's light layer: `Empty(level)` is that level everywhere and
+/// keeps no array; `Full` holds the 2048 packed nibbles.
 #[derive(Debug, Clone)]
 pub enum LightContainer {
     Empty(u8),
     Full(Box<[u8]>),
 }
+
+/// The packed layer of each level `0..=15` everywhere, for writing an
+/// `Empty` layer where a format wants the bytes.
+static UNIFORM_LAYERS: [[u8; LightContainer::ARRAY_SIZE]; 16] = {
+    let mut layers = [[0u8; LightContainer::ARRAY_SIZE]; 16];
+    let mut level = 0;
+    while level < 16 {
+        layers[level] = [(level as u8) << 4 | level as u8; LightContainer::ARRAY_SIZE];
+        level += 1;
+    }
+    layers
+};
 
 impl LightContainer {
     pub const DIM: usize = 16;
@@ -1445,6 +1454,53 @@ impl LightContainer {
         assert!(default <= 15, "Default value must be between 0 and 15");
         let value = default << 4 | default;
         Self::Full([value; Self::ARRAY_SIZE].into())
+    }
+
+    /// A layer from its packed nibbles (as read from disk): one level
+    /// everywhere is kept as `Empty`, without the array.
+    #[must_use]
+    pub fn from_data(data: Box<[u8]>) -> Self {
+        let mut layer = Self::new(data);
+        layer.compact();
+        layer
+    }
+
+    /// The level everywhere, if the layer has one.
+    #[must_use]
+    pub fn uniform(&self) -> Option<u8> {
+        match self {
+            Self::Empty(level) => Some(*level),
+            Self::Full(data) => {
+                let first = *data.first()?;
+                (first >> 4 == first & 0x0F && data.iter().all(|&b| b == first))
+                    .then_some(first & 0x0F)
+            }
+        }
+    }
+
+    /// Drops the array of a layer lit the same everywhere: open sky above
+    /// the terrain (15) and the dark below it (0) are most of a world's
+    /// layers, and each array is 2 KiB. Call where a layer is done being
+    /// lit; a later `set` makes the array again.
+    pub fn compact(&mut self) {
+        let level = match self {
+            Self::Full(_) => self.uniform(),
+            Self::Empty(_) => None,
+        };
+        if let Some(level) = level {
+            *self = Self::Empty(level);
+        }
+    }
+
+    /// The packed nibbles as a format writes them; `None` for an unlit
+    /// layer (level 0 everywhere), which formats leave out.
+    #[must_use]
+    pub fn bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::Full(data) => Some(data),
+            Self::Empty(0) => None,
+            Self::Empty(level) => Some(&UNIFORM_LAYERS[usize::from(*level & 0x0F)]),
+        }
     }
 
     #[must_use]
@@ -1519,9 +1575,11 @@ impl LightContainer {
         }
     }
 
+    /// `value` everywhere, without an array.
     #[inline]
     pub fn fill(&mut self, value: u8) {
-        *self = Self::new_filled(value);
+        assert!(value <= 15, "Light value must be between 0 and 15");
+        *self = Self::Empty(value);
     }
 }
 
@@ -1537,6 +1595,52 @@ mod tests {
     use pumpkin_data::Block;
     use pumpkin_nbt::compound::NbtCompound;
     use pumpkin_nbt::tag::NbtTag;
+
+    #[test]
+    fn uniform_light_layers_keep_no_array() {
+        let mut sky = LightContainer::Empty(0);
+        sky.fill(15);
+        assert!(matches!(sky, LightContainer::Empty(15)));
+        assert_eq!(sky.get(3, 7, 11), 15);
+
+        // Lit one block at a time, the array comes and is dropped once even.
+        let mut layer = LightContainer::Empty(0);
+        layer.set(0, 0, 0, 15);
+        assert!(matches!(layer, LightContainer::Full(_)));
+        layer.compact();
+        assert!(matches!(layer, LightContainer::Full(_)), "uneven stays");
+        for y in 0..16 {
+            for z in 0..16 {
+                for x in 0..16 {
+                    layer.set(x, y, z, 15);
+                }
+            }
+        }
+        layer.compact();
+        assert!(matches!(layer, LightContainer::Empty(15)));
+
+        // Equal bytes but different nibbles are no single level.
+        let mixed = LightContainer::from_data(vec![0x5F; LightContainer::ARRAY_SIZE].into());
+        assert_eq!(mixed.uniform(), None);
+        assert_eq!(mixed.get(0, 0, 0), 15);
+        assert_eq!(mixed.get(1, 0, 0), 5);
+        let dark = LightContainer::from_data(vec![0; LightContainer::ARRAY_SIZE].into());
+        assert!(matches!(dark, LightContainer::Empty(0)));
+    }
+
+    #[test]
+    fn uniform_light_layers_are_written_in_full() {
+        assert_eq!(LightContainer::Empty(0).bytes(), None, "unlit: left out");
+        let open = LightContainer::Empty(15);
+        let bytes = open.bytes().expect("lit layers are written");
+        assert_eq!(bytes.len(), LightContainer::ARRAY_SIZE);
+        assert!(bytes.iter().all(|&b| b == 0xFF));
+        let dim = LightContainer::Empty(7).bytes().map(<[u8]>::to_vec);
+        assert_eq!(dim, Some(vec![0x77; LightContainer::ARRAY_SIZE]));
+        // And read back as the same level, without the array.
+        let back = LightContainer::from_data(bytes.into());
+        assert!(matches!(back, LightContainer::Empty(15)));
+    }
 
     fn test_section(y: i32, block: &str, with_biomes: bool) -> NbtCompound {
         let mut block_states = NbtCompound::new();

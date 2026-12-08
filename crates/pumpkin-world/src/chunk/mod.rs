@@ -233,6 +233,16 @@ pub struct ChunkLight {
     pub block_light: Box<[LightContainer]>,
 }
 
+impl ChunkLight {
+    /// Every layer lit the same everywhere kept without its array
+    /// ([`LightContainer::compact`]).
+    pub fn compact(&mut self) {
+        for layer in self.sky_light.iter_mut().chain(self.block_light.iter_mut()) {
+            layer.compact();
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum ChunkHeightmapType {
     WorldSurface = 0,
