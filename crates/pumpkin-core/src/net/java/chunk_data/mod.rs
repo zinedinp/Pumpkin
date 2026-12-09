@@ -106,4 +106,30 @@ mod tests {
             );
         }
     }
+
+    /// The chunk packet carries compacted open sky (`Empty(15)`) as one
+    /// 2048-byte array per section, not as an empty (unlit) section.
+    #[test]
+    fn compacted_sky_light_is_written() {
+        let lit = |sky| {
+            let chunk = ChunkData::empty(0, 0);
+            let sections = chunk.section.count;
+            *chunk.light_engine.lock().unwrap() = pumpkin_world::chunk::ChunkLight {
+                sky_light: vec![pumpkin_world::chunk::format::LightContainer::Empty(sky); sections]
+                    .into_boxed_slice(),
+                block_light: vec![pumpkin_world::chunk::format::LightContainer::Empty(0); sections]
+                    .into_boxed_slice(),
+            };
+            let mut buf = Vec::new();
+            CChunkData(&chunk)
+                .write_packet_data(&mut buf, &JavaMinecraftVersion::V_26_3)
+                .unwrap();
+            (buf, sections)
+        };
+        let (dark, _) = lit(0);
+        let (open_sky, sections) = lit(15);
+        assert!(open_sky.len() >= dark.len() + sections * 2048);
+        let full = [0xFFu8; 2048];
+        assert!(open_sky.windows(2048).any(|w| w == full));
+    }
 }

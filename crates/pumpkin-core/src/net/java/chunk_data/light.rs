@@ -184,14 +184,16 @@ pub fn light_data_from_chunk(
         for section_index in 0..num_sections {
             let bit_index = section_index + 1;
 
-            if let LightContainer::Full(data) = &light_engine.sky_light[section_index] {
+            // A layer one level everywhere (`Empty(level)`, as open sky is
+            // kept) goes out as its array; only an unlit one as empty.
+            if let Some(data) = light_engine.sky_light[section_index].bytes() {
                 sky_light_mask |= 1 << bit_index;
                 sky_light_arrays.push(data.to_vec());
             } else {
                 sky_light_empty_mask |= 1 << bit_index;
             }
 
-            if let LightContainer::Full(data) = &light_engine.block_light[section_index] {
+            if let Some(data) = light_engine.block_light[section_index].bytes() {
                 block_light_mask |= 1 << bit_index;
                 block_light_arrays.push(data.to_vec());
             } else {
@@ -211,5 +213,51 @@ pub fn light_data_from_chunk(
             sky_light_arrays,
             block_light_arrays,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pumpkin_world::chunk::ChunkLight;
+
+    /// A chunk whose sky layers are all `Empty(sky)` (as compaction keeps
+    /// open sky) and whose block layers are all `Empty(block)`.
+    fn uniform_chunk(sky: u8, block: u8) -> ChunkData {
+        let chunk = ChunkData::empty(0, 0);
+        let sections = chunk.section.count;
+        *chunk.light_engine.lock().unwrap() = ChunkLight {
+            sky_light: vec![LightContainer::Empty(sky); sections].into_boxed_slice(),
+            block_light: vec![LightContainer::Empty(block); sections].into_boxed_slice(),
+        };
+        chunk
+    }
+
+    #[test]
+    fn compacted_sky_goes_out_as_arrays() {
+        let chunk = uniform_chunk(15, 0);
+        let sections = chunk.section.count;
+        let data = light_data_from_chunk(&chunk, JavaMinecraftVersion::V_26_3).unwrap();
+
+        // Sections are bits 1..=sections; 0 and sections + 1 are the
+        // padding below and above the world.
+        let section_bits = ((1u64 << sections) - 1) << 1;
+        let padding_bits = 1 | 1 << (sections + 1);
+        assert_eq!(data.sky_light_mask.as_u64(), section_bits);
+        assert_eq!(data.empty_sky_light_mask.as_u64(), padding_bits);
+        assert_eq!(data.sky_light_arrays.len(), sections);
+        assert!(
+            data.sky_light_arrays
+                .iter()
+                .all(|array| array.len() == 2048 && array.iter().all(|&b| b == 0xFF))
+        );
+
+        // Unlit layers stay empty: the client reads those as 0.
+        assert_eq!(data.block_light_mask.as_u64(), 0);
+        assert_eq!(
+            data.empty_block_light_mask.as_u64(),
+            section_bits | padding_bits
+        );
+        assert!(data.block_light_arrays.is_empty());
     }
 }
