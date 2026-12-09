@@ -11,6 +11,7 @@ use pumpkin_wasm_host_common::plugin::WasmPlugin;
 pub type Export = pumpkin_wasm_host_v0_2::mod_api::look::Look;
 /// A loaded look export; none without the v0.2 host.
 #[cfg(not(feature = "v0_2"))]
+#[expect(clippy::empty_enums, reason = "no look exports without the v0.2 host")]
 pub enum Export {}
 
 /// The provider for `export`, answering as `source`.
@@ -26,6 +27,10 @@ pub fn provider(plugin: Weak<WasmPlugin>, source: String, export: Export) -> Arc
 
 /// The provider for `export`; there are none without the v0.2 host.
 #[cfg(not(feature = "v0_2"))]
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "same signature as the v0.2 build"
+)]
 pub fn provider(
     _plugin: Weak<WasmPlugin>,
     _source: String,

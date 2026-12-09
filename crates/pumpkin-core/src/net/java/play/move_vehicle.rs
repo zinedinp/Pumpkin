@@ -5,6 +5,7 @@ use crate::entity::player::move_check::{self, MoveAttempt, MoveVerdict, Mover};
 use pumpkin_util::math::wrap_degrees;
 
 impl JavaClient {
+    #[expect(clippy::too_many_lines)]
     pub fn handle_move_vehicle(
         &self,
         player: &Arc<Player>,
@@ -46,7 +47,7 @@ impl JavaClient {
         };
 
         if !player.controls(vehicle.as_ref()) {
-            self.reset_unsteered_vehicle(player, server, vehicle.as_ref(), packet);
+            Self::reset_unsteered_vehicle(player, server, vehicle.as_ref(), packet);
             return;
         }
         // Vanilla `vehicleFirstGoodX`: a vehicle mounted this tick moves from the next one on.
@@ -141,7 +142,6 @@ impl JavaClient {
     /// The client moves a vehicle the server says it doesn't steer: put it back
     /// once a second, or when it is off by a block.
     fn reset_unsteered_vehicle(
-        &self,
         player: &Player,
         server: &Server,
         vehicle: &dyn crate::entity::EntityBase,
