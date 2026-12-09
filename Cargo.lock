@@ -3219,12 +3219,10 @@ dependencies = [
 
 [[package]]
 name = "pumpkin-mod"
-version = "0.3.0+26.3-26.60"
-source = "git+https://github.com/zinedinp/pumpkin-mod?branch=main#f2a2674017ac44828fd3b0dd246518257c21e160"
+version = "0.4.0+26.3-26.70"
 dependencies = [
  "flate2",
  "hex",
- "libloading",
  "pumpkin-data",
  "semver",
  "serde",
@@ -3388,6 +3386,7 @@ dependencies = [
 name = "pumpkin-wasm-host"
 version = "0.2.2+26.3-26.70"
 dependencies = [
+ "pumpkin-config",
  "pumpkin-core",
  "pumpkin-mod",
  "pumpkin-native-wit",

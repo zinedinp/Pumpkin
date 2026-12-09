@@ -1,15 +1,15 @@
-//! The zip-mod server API (`mod-server:*@0.2.0`): what a mod's server module
-//! has besides the plugin world. Its imports join the plugin linker; its
-//! exports are optional and looked up per module.
+//! The zip-mod server API (`mod-server:*@0.3.0`): the worlds a mod's server module exports,
+//! run by the mod host apart from plugins. `module` is required, `look-provider` optional.
 
-mod bindings;
+pub mod bindings;
 pub mod look;
+pub mod module;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod wit_copy;
 
-pub use bindings::mod_server;
+pub use bindings::module::mod_server;
 
 use pumpkin_wasm_host_common::state::PluginHostState;
 use wasmtime::component::{HasSelf, Linker};

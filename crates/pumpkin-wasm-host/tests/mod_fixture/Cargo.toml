@@ -1,0 +1,26 @@
+# The mod host's test module; `build.sh` builds it. Not part of the Pumpkin workspace.
+[package]
+name = "counter"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Test module of the mod host."
+
+[lib]
+crate-type = ["cdylib"]
+
+[workspace]
+
+[features]
+# Also export the plugin world, with a chat handler.
+plugin = ["pumpkin-mod-server/plugin"]
+
+[dependencies]
+pumpkin-mod-server = { git = "https://github.com/zinedinp/pumpkin-mod", branch = "main", features = ["look"] }
+
+# The host's own plugin API, so the guest matches its WIT.
+[patch."https://github.com/zinedinp/Pumpkin"]
+pumpkin-plugin-api-v0_2 = { path = "../../../pumpkin-plugin-api-v0_2" }
+
+[profile.release]
+panic = "abort"

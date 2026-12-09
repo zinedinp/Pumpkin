@@ -25,6 +25,7 @@ use tracing::{error, info, warn};
 pub mod api;
 pub mod cache;
 pub mod loader;
+pub mod mods;
 /// Constants for plugin permissions.
 ///
 /// Plugins can request these permissions in their metadata to access specific

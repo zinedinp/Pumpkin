@@ -94,6 +94,9 @@ pub struct Server {
     /// Plugin manager
     pub plugin_manager: Arc<PluginManager>,
 
+    /// Runs the zip mods' server modules, once they started.
+    pub mod_host: std::sync::OnceLock<Arc<dyn crate::plugin::mods::ModHost>>,
+
     /// Permission manager for the server.
     pub permission_manager: Arc<PermissionManager>,
 
@@ -363,6 +366,7 @@ impl Server {
             telemetry_sessions: crate::telemetry::TelemetrySessionTracker::default(),
             data: vanilla_data,
             plugin_manager: Arc::new(PluginManager::new(plugin_loaders)),
+            mod_host: std::sync::OnceLock::new(),
             permission_manager,
             container_id: 0.into(),
             recipe_manager: Arc::new(recipe::RecipeManager::new()),
@@ -1629,6 +1633,9 @@ impl Server {
             .execute_function(self, &source, "#minecraft:tick");
 
         self.plugin_manager.tick_loaders(self);
+        if let Some(mod_host) = self.mod_host.get() {
+            mod_host.tick(self);
+        }
         self.scheduled_functions.tick(
             self,
             self.tick_count.load(std::sync::atomic::Ordering::Relaxed) as u64,

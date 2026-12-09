@@ -582,6 +582,17 @@ impl PluginManager {
         .is_ok()
     }
 
+    /// Takes off everything registered through `context` (handlers, services, loaders,
+    /// commands, permissions) and refuses more. For a plugin this manager does not hold, such as
+    /// a mod's module that uses the plugin API: its host calls this after `on_unload`.
+    pub async fn release_context(&self, context: &Context) {
+        context.close();
+        drop(self.take_registrations(&context.get_metadata().name).await);
+        context.seal();
+        context.unregister_commands();
+        context.unregister_permissions();
+    }
+
     /// Takes a plugin's handlers, services and loaders off and returns them, and drops its
     /// client version registrations.
     pub(super) async fn take_registrations(&self, source: &str) -> Registrations {

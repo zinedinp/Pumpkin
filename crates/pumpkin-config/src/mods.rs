@@ -11,7 +11,8 @@ pub struct ModsConfig {
     /// Folder of `.zip` files, relative to the working directory.
     #[toml(default = Self::default().dir)]
     pub dir: String,
-    /// Run rustc on `src/` in a zip when no prebuilt lib for this OS/Arch exists.
+    /// Build a native module from the source in its zip when no prebuilt library for this
+    /// OS/Arch exists.
     #[toml(default = Self::default().compile_source)]
     pub compile_source: bool,
 }

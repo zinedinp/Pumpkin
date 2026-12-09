@@ -1,11 +1,17 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::{any::Any, fs, net::SocketAddr, path::Path, sync::Arc};
+use std::{
+    any::Any,
+    fs,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use wasmtime::{Cache, CacheConfig, Engine, component::Component, component::Linker};
 use wasmtime_wasi::{FsPerms, WasiCtxBuilder, sockets::SocketAddrUse};
 
-use pumpkin_core::net::java::play::look::LookProvider;
 use pumpkin_core::plugin::{Context, PluginMetadata, cache::calculate_hash_for_bytes, permissions};
+use pumpkin_core::server::Server;
 use pumpkin_plugin_runtime::RuntimeSpawner;
 use pumpkin_wasm_host_common::{
     concurrent_store::{self, LegacySyncReentry, StoreMode},
@@ -141,81 +147,11 @@ impl PluginRuntime {
         }
     }
 
-    /// Instantiates `component` with the linker of its API version.
-    async fn instantiate(
-        &self,
-        api_version: PluginApiVersion,
-        engine: &Engine,
-        component: &Component,
-        mod_id: Option<String>,
-    ) -> Result<Instantiated, PluginInitError> {
-        match api_version {
-            PluginApiVersion::V0_1 => {
-                let instance_pre = self
-                    .linker_v0_1
-                    .instantiate_pre(component)
-                    .map_err(PluginInitError::ApiMismatch)?;
-
-                let plugin_pre = pumpkin_wasm_host_v0_1::prepare_plugin(&instance_pre)
-                    .map_err(PluginInitError::ApiMismatch)?;
-
-                let (plugin, store, metadata) = pumpkin_wasm_host_v0_1::init_plugin(
-                    engine,
-                    plugin_pre,
-                    &self.legacy_sync_reentry,
-                )
-                .await?;
-                // The v0.1 world has no mod API, so `mod_id` goes unused.
-                drop(mod_id);
-                Ok(Instantiated {
-                    plugin: Arc::new(plugin),
-                    store,
-                    metadata,
-                    look: None,
-                })
-            }
-            #[cfg(feature = "v0_2")]
-            PluginApiVersion::V0_2 => {
-                let instance_pre = self
-                    .linker_v0_2
-                    .instantiate_pre(component)
-                    .map_err(PluginInitError::ApiMismatch)?;
-
-                let plugin_pre = pumpkin_wasm_host_v0_2::prepare_plugin(&instance_pre)
-                    .map_err(PluginInitError::ApiMismatch)?;
-
-                let loaded = pumpkin_wasm_host_v0_2::init_plugin(
-                    engine,
-                    plugin_pre,
-                    &self.legacy_sync_reentry,
-                    mod_id,
-                )
-                .await?;
-                Ok(Instantiated {
-                    plugin: Arc::new(loaded.plugin),
-                    store: loaded.store,
-                    metadata: loaded.metadata,
-                    look: loaded.look,
-                })
-            }
-            #[cfg(not(feature = "v0_2"))]
-            PluginApiVersion::V0_2 => Err(PluginInitError::ApiMismatch(v0_2_disabled())),
-        }
-    }
-
-    /// Loads a plugin; for a zip mod's module also its look provider, if it exports one.
     pub async fn init_plugin<P: AsRef<Path>>(
         &self,
         path: P,
         verify_signatures: bool,
-    ) -> Result<
-        (
-            Arc<WasmPlugin>,
-            PluginMetadata,
-            Option<Arc<dyn LookProvider>>,
-        ),
-        PluginInitError,
-    > {
+    ) -> Result<(Arc<WasmPlugin>, PluginMetadata), PluginInitError> {
         let wasm_bytes = std::fs::read(&path).map_err(PluginInitError::FileReadFailed)?;
         let marketplace_metadata = maybe_verify_wasm_plugin(
             &wasm_bytes,
@@ -236,15 +172,53 @@ impl PluginRuntime {
         let engine = self.engine(api_version);
         let component = load_component(engine, &wasm_bytes, &self.cache_dir)?;
 
-        let mod_id = pumpkin_mod::live::plugin_mod(path.as_ref());
-        let Instantiated {
-            plugin: plugin_instance,
-            store,
-            metadata,
-            look,
-        } = self
-            .instantiate(api_version, engine, &component, mod_id.clone())
-            .await?;
+        let (plugin_instance, store, metadata) = match api_version {
+            PluginApiVersion::V0_1 => {
+                let instance_pre = self
+                    .linker_v0_1
+                    .instantiate_pre(&component)
+                    .map_err(PluginInitError::ApiMismatch)?;
+
+                let plugin_pre = pumpkin_wasm_host_v0_1::prepare_plugin(&instance_pre)
+                    .map_err(PluginInitError::ApiMismatch)?;
+
+                let (plugin, store, metadata) = pumpkin_wasm_host_v0_1::init_plugin(
+                    engine,
+                    plugin_pre,
+                    &self.legacy_sync_reentry,
+                )
+                .await?;
+                (
+                    Arc::new(plugin) as Arc<dyn Any + Send + Sync>,
+                    store,
+                    metadata,
+                )
+            }
+            #[cfg(feature = "v0_2")]
+            PluginApiVersion::V0_2 => {
+                let instance_pre = self
+                    .linker_v0_2
+                    .instantiate_pre(&component)
+                    .map_err(PluginInitError::ApiMismatch)?;
+
+                let plugin_pre = pumpkin_wasm_host_v0_2::prepare_plugin(&instance_pre)
+                    .map_err(PluginInitError::ApiMismatch)?;
+
+                let (plugin, store, metadata) = pumpkin_wasm_host_v0_2::init_plugin(
+                    engine,
+                    plugin_pre,
+                    &self.legacy_sync_reentry,
+                )
+                .await?;
+                (
+                    Arc::new(plugin) as Arc<dyn Any + Send + Sync>,
+                    store,
+                    metadata,
+                )
+            }
+            #[cfg(not(feature = "v0_2"))]
+            PluginApiVersion::V0_2 => return Err(PluginInitError::ApiMismatch(v0_2_disabled())),
+        };
 
         let store = concurrent_store::start_legacy_store(
             store,
@@ -265,10 +239,6 @@ impl PluginRuntime {
             task_scheduler: Arc::clone(&self.task_scheduler),
         });
         let weak_plugin = Arc::downgrade(&wasm_plugin);
-        let look = look.map(|export| {
-            let source = mod_id.unwrap_or_else(|| metadata.name.clone());
-            crate::look::provider(weak_plugin.clone(), source, export)
-        });
         wasm_plugin
             .store
             .call(move |state| {
@@ -288,23 +258,14 @@ impl PluginRuntime {
             "Loaded Wasm plugin with synchronous compatibility policy"
         );
 
-        Ok((wasm_plugin, metadata, look))
+        Ok((wasm_plugin, metadata))
     }
-}
-
-/// What instantiating a plugin of either API version yields.
-struct Instantiated {
-    /// The guest exports, as generated for the API version.
-    plugin: Arc<dyn Any + Send + Sync>,
-    store: wasmtime::Store<PluginHostState>,
-    metadata: PluginMetadata,
-    look: Option<crate::look::Export>,
 }
 
 /// Shared lightweight Wasmtime engine with concurrency support used purely to back concurrent v0.2
 /// `Store<PluginHostState>` for native WIT plugins.
 #[cfg(feature = "v0_2")]
-static NATIVE_CONCURRENT_ENGINE: std::sync::LazyLock<Result<Engine, String>> =
+pub static NATIVE_CONCURRENT_ENGINE: std::sync::LazyLock<Result<Engine, String>> =
     std::sync::LazyLock::new(|| {
         let mut config = wasmtime::Config::new();
         config.wasm_component_model(true);
@@ -314,8 +275,8 @@ static NATIVE_CONCURRENT_ENGINE: std::sync::LazyLock<Result<Engine, String>> =
     });
 
 #[cfg(feature = "v0_2")]
-struct StoreHandleConcurrentRunner(
-    pumpkin_plugin_runtime::StoreHandle<PluginHostState, LegacySyncReentry>,
+pub struct StoreHandleConcurrentRunner(
+    pub pumpkin_plugin_runtime::StoreHandle<PluginHostState, LegacySyncReentry>,
 );
 
 #[cfg(feature = "v0_2")]
@@ -507,7 +468,7 @@ fn plugin_api_version(wasm_bytes: &[u8]) -> Result<PluginApiVersion, PluginInitE
 }
 
 /// Builds the engine for one store mode, with the settings every plugin engine shares.
-fn new_engine(cache_dir: &Path, mode: StoreMode) -> Result<Engine, PluginInitError> {
+pub fn new_engine(cache_dir: &Path, mode: StoreMode) -> Result<Engine, PluginInitError> {
     let mut config = wasmtime::Config::new();
     config.wasm_component_model(true);
     if mode == StoreMode::Concurrent {
@@ -569,7 +530,7 @@ fn setup_linker_v0_2(engine: &Engine) -> wasmtime::Result<Linker<PluginHostState
     Ok(linker)
 }
 
-fn load_component(
+pub fn load_component(
     engine: &Engine,
     wasm_bytes: &[u8],
     cache_dir: &Path,
@@ -606,75 +567,146 @@ pub fn guest_exports<T: 'static>(instance: &Arc<dyn Any + Send + Sync>) -> wasmt
         .ok_or_else(|| wasmtime::Error::msg("Plugin exports do not match its API version"))
 }
 
-#[allow(clippy::too_many_lines)]
+/// What a plugin's permissions allow, ready for its store: WASI, HTTP, memory, data folder.
+pub struct Sandbox {
+    wasi_ctx: wasmtime_wasi::WasiCtx,
+    permissions: Vec<String>,
+    allow_http_outbound: bool,
+    native_data_folder: Option<String>,
+    max_memory_mb: Option<u64>,
+}
+
+impl Sandbox {
+    /// The sandbox of the plugin `name` asking for `permissions`, less those the server's plugin
+    /// config blocks. `data_folder` is created for a native plugin and preopened as `data` for a
+    /// Wasm one that may read or write it.
+    pub fn new(
+        server: &Server,
+        name: &str,
+        permissions: &[String],
+        data_folder: impl FnOnce() -> PathBuf,
+        is_native: bool,
+    ) -> wasmtime::Result<Self> {
+        let mut builder = WasiCtxBuilder::new();
+
+        builder.inherit_stdout();
+        builder.inherit_stderr();
+
+        let plugin_config = &server.advanced_config.plugins;
+        let plugin_override = plugin_config.overrides.get(name);
+
+        let is_blocked = |p: &str| {
+            plugin_config.blocked_permissions.iter().any(|b| b == p)
+                || plugin_override.is_some_and(|o| o.blocked_permissions.iter().any(|b| b == p))
+        };
+
+        let filtered_permissions: Vec<String> = permissions
+            .iter()
+            .filter(|p| !is_blocked(p))
+            .cloned()
+            .collect();
+
+        let has_permission = |p: &str| filtered_permissions.iter().any(|perm| perm == p);
+
+        if has_permission(permissions::NETWORK_DNS) {
+            builder.allow_ip_name_lookup(true);
+        }
+
+        let loopback_only = plugin_override
+            .and_then(|o| o.loopback_only)
+            .unwrap_or(plugin_config.loopback_only)
+            || has_permission(permissions::NETWORK_LOOPBACK);
+
+        let socket_policy = socket_policy_for_permissions(has_permission, loopback_only);
+
+        builder.allow_tcp(socket_policy.tcp_connect || socket_policy.tcp_bind);
+        builder.allow_udp(
+            socket_policy.udp_send || socket_policy.udp_receive || socket_policy.udp_bind,
+        );
+        builder.socket_addr_check(move |addr, reason| {
+            Box::pin(async move { socket_policy.allows(addr, reason) })
+        });
+
+        let allow_http_outbound = has_permission(permissions::HTTP_OUTBOUND);
+
+        // --- System Permissions & Environment Variables ---
+
+        // Environment Variables
+        if plugin_config.inherit_env || has_permission(permissions::SYS_ENV) {
+            builder.inherit_env();
+        } else {
+            for (key, value) in std::env::vars() {
+                let perm = format!("{}{}", permissions::SYS_ENV_PREFIX, key);
+                if has_permission(&perm) {
+                    builder.env(key, value);
+                }
+            }
+        }
+
+        // Injected environment variables from plugin override
+        if let Some(plugin_override) = plugin_override {
+            for (key, value) in &plugin_override.environment {
+                builder.env(key, value);
+            }
+        }
+
+        let native_data_folder = if is_native {
+            let data_folder = data_folder();
+            if let Err(error) = fs::create_dir_all(&data_folder) {
+                tracing::warn!(
+                    %error,
+                    path = %data_folder.display(),
+                    "Failed to create native WIT plugin data folder"
+                );
+            }
+            Some(data_folder.to_string_lossy().into_owned())
+        } else {
+            let may_write_data = has_permission(permissions::FS_WRITE_DATA);
+            let may_read_data = has_permission(permissions::FS_READ_DATA);
+            if may_read_data || may_write_data {
+                builder.preopened_dir(
+                    data_folder(),
+                    "data",
+                    if may_write_data {
+                        FsPerms::ReadWrite
+                    } else {
+                        FsPerms::ReadOnly
+                    },
+                )?;
+            }
+            None
+        };
+
+        Ok(Self {
+            wasi_ctx: builder.build(),
+            permissions: filtered_permissions,
+            allow_http_outbound,
+            native_data_folder,
+            max_memory_mb: plugin_override
+                .and_then(|o| o.max_memory_mb)
+                .or(plugin_config.max_memory_mb),
+        })
+    }
+
+    /// Puts the sandbox into a plugin's store data.
+    pub fn apply(self, state: &mut PluginHostState) {
+        if let Some(mb) = self.max_memory_mb {
+            let limit_bytes = (mb as usize).saturating_mul(1024 * 1024);
+            state.limits = wasmtime::StoreLimitsBuilder::new()
+                .memory_size(limit_bytes)
+                .build();
+        }
+        state.permissions = self.permissions;
+        state.wasi_ctx = self.wasi_ctx;
+        state.wasi_http_hooks.allow_outbound = self.allow_http_outbound;
+        state.native_data_folder = self.native_data_folder;
+    }
+}
+
 pub async fn on_load(
     wasm_plugin: &WasmPlugin,
     context: Arc<Context>,
 ) -> Result<Result<(), String>, wasmtime::Error> {
-    let mut builder = WasiCtxBuilder::new();
-
-    builder.inherit_stdout();
-    builder.inherit_stderr();
-
-    let metadata = context.get_metadata();
-    let plugin_config = &context.server.advanced_config.plugins;
-    let plugin_override = plugin_config.overrides.get(&metadata.name);
-
-    let is_blocked = |p: &str| {
-        plugin_config.blocked_permissions.iter().any(|b| b == p)
-            || plugin_override.is_some_and(|o| o.blocked_permissions.iter().any(|b| b == p))
-    };
-
-    let filtered_permissions: Vec<String> = metadata
-        .permissions
-        .iter()
-        .filter(|p| !is_blocked(p))
-        .cloned()
-        .collect();
-
-    let has_permission = |p: &str| filtered_permissions.iter().any(|perm| perm == p);
-
-    if has_permission(permissions::NETWORK_DNS) {
-        builder.allow_ip_name_lookup(true);
-    }
-
-    let loopback_only = plugin_override
-        .and_then(|o| o.loopback_only)
-        .unwrap_or(plugin_config.loopback_only)
-        || has_permission(permissions::NETWORK_LOOPBACK);
-
-    let socket_policy = socket_policy_for_permissions(has_permission, loopback_only);
-
-    builder.allow_tcp(socket_policy.tcp_connect || socket_policy.tcp_bind);
-    builder
-        .allow_udp(socket_policy.udp_send || socket_policy.udp_receive || socket_policy.udp_bind);
-    builder.socket_addr_check(move |addr, reason| {
-        Box::pin(async move { socket_policy.allows(addr, reason) })
-    });
-
-    let allow_http_outbound = has_permission(permissions::HTTP_OUTBOUND);
-
-    // --- System Permissions & Environment Variables ---
-
-    // Environment Variables
-    if plugin_config.inherit_env || has_permission(permissions::SYS_ENV) {
-        builder.inherit_env();
-    } else {
-        for (key, value) in std::env::vars() {
-            let perm = format!("{}{}", permissions::SYS_ENV_PREFIX, key);
-            if has_permission(&perm) {
-                builder.env(key, value);
-            }
-        }
-    }
-
-    // Injected environment variables from plugin override
-    if let Some(plugin_override) = plugin_override {
-        for (key, value) in &plugin_override.environment {
-            builder.env(key, value);
-        }
-    }
-
     #[cfg(feature = "v0_2")]
     let is_native = matches!(wasm_plugin.api_version, PluginApiVersion::V0_2)
         && guest_exports::<pumpkin_wasm_host_v0_2::Plugin>(&wasm_plugin.plugin_instance)
@@ -682,61 +714,43 @@ pub async fn on_load(
     #[cfg(not(feature = "v0_2"))]
     let is_native = false;
 
-    let native_data_folder = if is_native {
-        let data_folder = context.get_data_folder();
-        if let Err(error) = fs::create_dir_all(&data_folder) {
-            tracing::warn!(
-                %error,
-                path = %data_folder.display(),
-                "Failed to create native WIT plugin data folder"
-            );
-        }
-        Some(data_folder.to_string_lossy().into_owned())
-    } else {
-        let may_write_data = has_permission(permissions::FS_WRITE_DATA);
-        let may_read_data = has_permission(permissions::FS_READ_DATA);
-        if may_read_data || may_write_data {
-            builder.preopened_dir(
-                context.get_data_folder(),
-                "data",
-                if may_write_data {
-                    FsPerms::ReadWrite
-                } else {
-                    FsPerms::ReadOnly
-                },
-            )?;
-        }
-        None
-    };
-
-    let max_memory_mb = plugin_override
-        .and_then(|o| o.max_memory_mb)
-        .or(plugin_config.max_memory_mb);
-    let wasi_ctx = builder.build();
+    let metadata = context.get_metadata();
+    let sandbox = Sandbox::new(
+        &context.server,
+        &metadata.name,
+        &metadata.permissions,
+        || context.get_data_folder(),
+        is_native,
+    )?;
     let server = context.server.clone();
     let name = metadata.name.clone();
+    call_on_load(
+        wasm_plugin,
+        context,
+        Some(move |state: &mut PluginHostState| {
+            sandbox.apply(state);
+            state.server = Some(server);
+            state.name = Some(name);
+        }),
+    )
+    .await
+}
 
+/// Calls `on-load`, first running `setup` on the store data, if given.
+pub async fn call_on_load(
+    wasm_plugin: &WasmPlugin,
+    context: Arc<Context>,
+    setup: Option<impl FnOnce(&mut PluginHostState) + Send + 'static>,
+) -> Result<Result<(), String>, wasmtime::Error> {
     let plugin_instance = wasm_plugin.plugin_instance.clone();
     let api_version = wasm_plugin.api_version;
     wasm_plugin
         .store
         .call_guest(move |mut guest| {
             Box::pin(async move {
-                guest.with(|mut store| {
-                    if let Some(mb) = max_memory_mb {
-                        let limit_bytes = (mb as usize).saturating_mul(1024 * 1024);
-                        store.data_mut().limits = wasmtime::StoreLimitsBuilder::new()
-                            .memory_size(limit_bytes)
-                            .build();
-                    }
-
-                    store.data_mut().permissions = filtered_permissions;
-                    store.data_mut().wasi_ctx = wasi_ctx;
-                    store.data_mut().wasi_http_hooks.allow_outbound = allow_http_outbound;
-                    store.data_mut().server = Some(server);
-                    store.data_mut().name = Some(name);
-                    store.data_mut().native_data_folder = native_data_folder;
-                });
+                if let Some(setup) = setup {
+                    guest.with(|mut store| setup(store.data_mut()));
+                }
 
                 match api_version {
                     PluginApiVersion::V0_1 => {

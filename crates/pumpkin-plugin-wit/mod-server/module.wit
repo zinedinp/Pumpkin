@@ -1,0 +1,32 @@
+// GENERATED from pumpkin-mod wit/server; do not edit. Regenerate: PUMPKIN_BLESS_WIT=1 cargo test -p pumpkin-wasm-host-v0_2 mod_server_wit
+package mod-server:module@0.3.0;
+
+/// What a server module exports. Pumpkin makes one call at a time.
+interface lifecycle {
+    /// Once, after the server loaded its plugins and before the first tick.
+    /// An error turns the module off.
+    init: async func() -> result<_, string>;
+    /// Once per server tick, 20 times a second; `tick` counts from 0. The
+    /// server does not wait for it: while a call is still running, later
+    /// ticks are skipped for this module, so `tick` can jump. An error
+    /// turns the module off. A module with many machines walks them here,
+    /// in one call, rather than asking for a call each.
+    tick: func(tick: u64);
+    /// Once, when the server stops, before plugins unload.
+    shutdown: async func();
+}
+
+/// A zip mod's server module, run by Pumpkin's mod host (not as a plugin).
+/// A module that also wants the Pumpkin plugin API (events, commands, the
+/// world) exports the world `pumpkin:plugin/plugin@0.2.0` too:
+/// `pumpkin-mod-server` with the feature `plugin`.
+world module {
+    import mod-server:config/config@0.3.0;
+    export lifecycle;
+}
+
+/// Look panel lines only the server knows. A module exports it next to
+/// `module`: `pumpkin-mod-server` with the feature `look`.
+world look-provider {
+    export mod-server:look/provider@0.3.0;
+}

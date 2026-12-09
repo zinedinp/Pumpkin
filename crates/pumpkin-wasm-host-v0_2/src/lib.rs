@@ -8,8 +8,7 @@ use std::sync::Arc;
 
 use pumpkin_wasm_host_common::state::FromResource;
 
-use crate::bindings::PluginIndices;
-use crate::mod_api::look::{Look, LookIndices};
+use crate::bindings::PluginPre;
 use pumpkin_core::plugin::PluginMetadata;
 use pumpkin_wasm_host_common::{
     concurrent_store::{LegacyGuestScope, LegacySyncReentry},
@@ -850,33 +849,13 @@ impl pumpkin::plugin::entity_statuses::Host for PluginHostState {}
 
 pub fn add_to_linker(linker: &mut Linker<PluginHostState>) -> wasmtime::Result<()> {
     bindings::Plugin::add_to_linker::<_, HasSelf<_>>(linker, |state: &mut PluginHostState| state)?;
-    mod_api::add_to_linker(linker)
-}
-
-/// A component checked against the plugin world, with its optional mod exports found.
-pub struct PreparedPlugin {
-    instance_pre: InstancePre<PluginHostState>,
-    plugin: PluginIndices,
-    look: Option<LookIndices>,
-}
-
-/// An instantiated plugin, after `init-plugin` and `get-metadata`.
-pub struct LoadedPlugin {
-    pub plugin: Plugin,
-    /// The `mod-server:look/provider` export, when the module has one.
-    pub look: Option<Look>,
-    pub store: Store<PluginHostState>,
-    pub metadata: PluginMetadata,
+    Ok(())
 }
 
 pub fn prepare_plugin(
     instance_pre: &InstancePre<PluginHostState>,
-) -> wasmtime::Result<PreparedPlugin> {
-    Ok(PreparedPlugin {
-        plugin: PluginIndices::new(instance_pre)?,
-        look: LookIndices::find(instance_pre)?,
-        instance_pre: instance_pre.clone(),
-    })
+) -> wasmtime::Result<PluginPre<PluginHostState>> {
+    PluginPre::new(instance_pre.clone())
 }
 
 /// Loads a native (`cdylib`) WIT v0.2 plugin library and allocates its backing Wasmtime `Store`.
@@ -896,32 +875,28 @@ pub fn load_native_plugin(
     Ok((Plugin::Native(Arc::new(plugin)), store))
 }
 
-/// Instantiates the plugin; `mod_id` is set first, so the mod's config
-/// reads already work in `init-plugin`.
 pub async fn init_plugin(
     engine: &Engine,
-    prepared: PreparedPlugin,
+    plugin_pre: PluginPre<PluginHostState>,
     legacy_sync_reentry: &LegacySyncReentry,
-    mod_id: Option<String>,
-) -> Result<LoadedPlugin, PluginInitError> {
-    let mut state = PluginHostState::new();
-    state.mod_id = mod_id;
-    let mut store = Store::new(engine, state);
+) -> Result<(Plugin, Store<PluginHostState>, PluginMetadata), PluginInitError> {
+    let mut store = Store::new(engine, PluginHostState::new());
     store.limiter(|state| &mut state.limits);
-    let instance = legacy_sync_reentry
-        .scope_bootstrap(prepared.instance_pre.instantiate_async(&mut store))
+    let plugin = legacy_sync_reentry
+        .scope_bootstrap(plugin_pre.instantiate_async(&mut store))
         .await
         .map_err(PluginInitError::InstantiationFailed)?;
-    let plugin = prepared
-        .plugin
-        .load(&mut store, &instance)
-        .map_err(PluginInitError::InstantiationFailed)?;
-    let look = prepared
-        .look
-        .map(|look| look.load(&mut store, &instance))
-        .transpose()
-        .map_err(PluginInitError::InstantiationFailed)?;
+    let metadata = describe_plugin(&mut store, &plugin, legacy_sync_reentry).await?;
+    Ok((Plugin::Wasm(Box::new(plugin)), store, metadata))
+}
 
+/// Calls `init-plugin` and `get-metadata` of an instantiated component, and grants the store the
+/// permissions the metadata asks for.
+pub async fn describe_plugin(
+    store: &mut Store<PluginHostState>,
+    plugin: &bindings::Plugin,
+    legacy_sync_reentry: &LegacySyncReentry,
+) -> Result<PluginMetadata, PluginInitError> {
     store
         .run_concurrent(async |accessor| {
             legacy_sync_reentry
@@ -956,12 +931,7 @@ pub async fn init_plugin(
         .permissions
         .clone_from(&metadata.permissions);
 
-    Ok(LoadedPlugin {
-        plugin: Plugin::Wasm(Box::new(plugin)),
-        look,
-        store,
-        metadata,
-    })
+    Ok(metadata)
 }
 
 #[cfg(test)]

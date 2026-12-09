@@ -1,11 +1,11 @@
 // GENERATED from pumpkin-mod wit/server; do not edit. Regenerate: PUMPKIN_BLESS_WIT=1 cargo test -p pumpkin-wasm-host-v0_2 mod_server_wit
-package mod-server:config@0.2.0;
+package mod-server:config@0.3.0;
 
 /// The config values of the zip mod a module belongs to, as its
 /// `config.toml` declares them and `config/<id>.toml` sets them. A config
 /// screen that saves changes them at once.
 ///
-/// Client counterpart: `wit/client/config/config.wit`.
+/// Client counterpart: `wit/client/deps/config/config.wit`.
 interface config {
     /// An option's value. Choices, colours (`#rrggbb`) and keys are text.
     variant value {

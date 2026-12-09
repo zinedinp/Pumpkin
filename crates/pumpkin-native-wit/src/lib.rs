@@ -25,7 +25,8 @@ pub use concurrent::{
     tagged_handle_plugin_id, tagged_handle_to_rep, with_concurrent_async, with_concurrent_sync,
 };
 pub use metadata::{
-    detect_native_wit_world_version, has_native_wit_world_symbol, validate_world_metadata,
+    detect_native_wit_world_version, exports_native_wit_world, has_native_wit_world_symbol,
+    validate_world_metadata,
 };
 
 /// Exported by native WIT guest libraries to delegate to `wit_bindgen::rt::cabi_realloc`.

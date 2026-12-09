@@ -317,38 +317,39 @@ pub struct PumpkinServer {
     pub server: Arc<Server>,
     pub tcp_listener: Option<TcpListener>,
     pub nethernet_listener: Option<NetherNetListener>,
+    /// The zip mods prepared at start, for [`Self::start_mods`].
+    mods: Vec<pumpkin_mod::PreparedMod>,
     /// Whether this instance owns the process: on shutdown, a standalone server also stops the
     /// process, while an embedded server only ends its own world.
     standalone: bool,
 }
 
-/// Extract and compile `mods/*.zip`, copy WASM into `plugins/`, `dlopen` native libs.
-/// Times go to the log (standalone and integrated). Mods that do not fit
-/// together stop the start; other failures are logged.
-async fn prepare_zip_mods(advanced: &AdvancedConfiguration) -> Result<(), ServerSetupError> {
+/// Extract and compile `mods/*.zip` and register their data. Times go to the log (standalone and
+/// integrated). Mods that do not fit together stop the start; other failures are logged.
+/// Returns the prepared mods, whose server modules [`PumpkinServer::start_mods`] runs.
+async fn prepare_zip_mods(
+    advanced: &AdvancedConfiguration,
+) -> Result<Vec<pumpkin_mod::PreparedMod>, ServerSetupError> {
     if !advanced.mods.enabled {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let mods = advanced.mods.clone();
-    let plugins_dir = PathBuf::from(&advanced.plugins.dir);
-    match tokio::task::spawn_blocking(move || prepare_zip_mods_blocking(&mods, plugins_dir)).await {
+    match tokio::task::spawn_blocking(move || prepare_zip_mods_blocking(&mods)).await {
         Ok(result) => result,
         Err(join_error) => {
             error!("mods prepare task failed: {join_error}");
-            Ok(())
+            Ok(Vec::new())
         }
     }
 }
 
 fn prepare_zip_mods_blocking(
     config: &pumpkin_config::ModsConfig,
-    plugins_dir: PathBuf,
-) -> Result<(), ServerSetupError> {
+) -> Result<Vec<pumpkin_mod::PreparedMod>, ServerSetupError> {
     use pumpkin_mod::{PrepareOpts, Side, prepare};
     let mods_dir = PathBuf::from(&config.dir);
     let opts = PrepareOpts {
         cache_dir: mods_dir.join(".cache"),
-        plugins_dir: Some(plugins_dir),
         compile_source: config.compile_source,
         mods_dir,
         side: Side::Server,
@@ -361,13 +362,14 @@ fn prepare_zip_mods_blocking(
                 report.total_millis
             );
             pumpkin_mod::activate(&report.mods);
+            Ok(report.mods)
         }
-        Err(error @ pumpkin_mod::ModError::Dependencies(_)) => {
-            return Err(ServerSetupError::Mods(error));
+        Err(error @ pumpkin_mod::ModError::Dependencies(_)) => Err(ServerSetupError::Mods(error)),
+        Err(error) => {
+            error!("zip mods: {error}");
+            Ok(Vec::new())
         }
-        Err(error) => error!("zip mods: {error}"),
     }
-    Ok(())
 }
 
 impl PumpkinServer {
@@ -382,7 +384,7 @@ impl PumpkinServer {
         plugin_loaders: Vec<Arc<dyn PluginLoader>>,
         standalone: bool,
     ) -> Result<Self, ServerSetupError> {
-        prepare_zip_mods(&advanced_config).await?;
+        let mods = prepare_zip_mods(&advanced_config).await?;
         let server = Server::new(
             basic_config,
             advanced_config,
@@ -392,7 +394,7 @@ impl PumpkinServer {
         )
         .await?;
 
-        let result = Self::setup(server.clone(), standalone).await;
+        let result = Self::setup(server.clone(), standalone, mods).await;
         if result.is_err() {
             // End what `Server::new` and `setup` already spawned, so the host keeps a clean process
             server.stop();
@@ -402,7 +404,11 @@ impl PumpkinServer {
 
     /// Binds the listeners, then starts the services and the ticker. Binding comes first, so a
     /// bind error leaves nothing running.
-    async fn setup(server: Arc<Server>, standalone: bool) -> Result<Self, ServerSetupError> {
+    async fn setup(
+        server: Arc<Server>,
+        standalone: bool,
+        mods: Vec<pumpkin_mod::PreparedMod>,
+    ) -> Result<Self, ServerSetupError> {
         #[cfg(target_family = "unix")]
         adjust_file_descriptor_limit();
 
@@ -465,6 +471,7 @@ impl PumpkinServer {
             server,
             tcp_listener,
             nethernet_listener,
+            mods,
             standalone,
         })
     }
@@ -572,6 +579,33 @@ impl PumpkinServer {
         }
 
         duration
+    }
+
+    /// Starts the zip mods' server modules on `host`, after [`Self::init_plugins`]. Without a
+    /// host (a build without the v0.2 plugin host), says which mods' modules do not run.
+    pub async fn start_mods(&self, host: Option<Arc<dyn plugin::mods::ModHost>>) {
+        let with_modules = self.mods.iter().filter(|m| !m.modules.is_empty()).count();
+        if with_modules == 0 {
+            return;
+        }
+        let Some(host) = host else {
+            warn!(
+                "{with_modules} zip mod(s) have server modules, which this build cannot run \
+                 (it lacks the `plugin-v0_2` feature)"
+            );
+            return;
+        };
+        host.start(&self.server, &self.mods).await;
+        if self.server.mod_host.set(host).is_err() {
+            warn!("Zip mods were started already");
+        }
+    }
+
+    /// Stops the zip mods' server modules, before the plugins unload.
+    pub async fn stop_mods(&self) {
+        if let Some(host) = self.server.mod_host.get() {
+            host.stop(&self.server).await;
+        }
     }
 
     pub async fn unload_plugins(&self) {
@@ -691,6 +725,7 @@ impl PumpkinServer {
         tasks.close();
         tasks.wait().await;
 
+        self.stop_mods().await;
         self.unload_plugins().await;
 
         info!("Starting save.");
