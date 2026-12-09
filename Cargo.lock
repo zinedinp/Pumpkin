@@ -2961,10 +2961,10 @@ dependencies = [
  "libc",
  "pumpkin-config",
  "pumpkin-core",
- "pumpkin-data",
+ "pumpkin-data 0.2.2+26.3-26.70",
  "pumpkin-gametest",
  "pumpkin-mod",
- "pumpkin-util",
+ "pumpkin-util 0.2.2+26.3-26.70",
  "pumpkin-wasm-host",
  "pumpkin-world",
  "rayon",
@@ -3014,6 +3014,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pumpkin-codecs"
+version = "0.2.2+26.3-26.70"
+source = "git+https://github.com/zinedinp/Pumpkin?branch=mod-zip#e2914a19ee735117102e2550322c1876f394f8b6"
+dependencies = [
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "pumpkin-codegen"
 version = "0.2.2+26.3-26.70"
 dependencies = [
@@ -3023,8 +3032,8 @@ dependencies = [
  "indexmap",
  "md5",
  "proc-macro2",
- "pumpkin-nbt",
- "pumpkin-util",
+ "pumpkin-nbt 0.2.2+26.3-26.70",
+ "pumpkin-util 0.2.2+26.3-26.70",
  "quote",
  "rayon",
  "semver",
@@ -3040,11 +3049,11 @@ dependencies = [
 name = "pumpkin-command"
 version = "0.2.2+26.3-26.70"
 dependencies = [
- "pumpkin-codecs",
- "pumpkin-data",
- "pumpkin-nbt",
+ "pumpkin-codecs 0.2.2+26.3-26.70",
+ "pumpkin-data 0.2.2+26.3-26.70",
+ "pumpkin-nbt 0.2.2+26.3-26.70",
  "pumpkin-protocol",
- "pumpkin-util",
+ "pumpkin-util 0.2.2+26.3-26.70",
  "rustc-hash",
  "serde_json",
  "tracing",
@@ -3055,7 +3064,7 @@ dependencies = [
 name = "pumpkin-config"
 version = "0.2.2+26.3-26.70"
 dependencies = [
- "pumpkin-util",
+ "pumpkin-util 0.2.2+26.3-26.70",
  "rand 0.10.3",
  "serde",
  "tempfile",
@@ -3093,14 +3102,14 @@ dependencies = [
  "pumpkin-auth",
  "pumpkin-command",
  "pumpkin-config",
- "pumpkin-data",
+ "pumpkin-data 0.2.2+26.3-26.70",
  "pumpkin-gametest",
  "pumpkin-inventory",
  "pumpkin-macros",
  "pumpkin-mod",
- "pumpkin-nbt",
+ "pumpkin-nbt 0.2.2+26.3-26.70",
  "pumpkin-protocol",
- "pumpkin-util",
+ "pumpkin-util 0.2.2+26.3-26.70",
  "pumpkin-world",
  "rand 0.10.3",
  "rayon",
@@ -3136,8 +3145,27 @@ dependencies = [
  "criterion",
  "flate2",
  "phf",
- "pumpkin-nbt",
- "pumpkin-util",
+ "pumpkin-nbt 0.2.2+26.3-26.70",
+ "pumpkin-util 0.2.2+26.3-26.70",
+ "rand 0.10.3",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tracing",
+ "zip",
+]
+
+[[package]]
+name = "pumpkin-data"
+version = "0.2.2+26.3-26.70"
+source = "git+https://github.com/zinedinp/Pumpkin?branch=mod-zip#e2914a19ee735117102e2550322c1876f394f8b6"
+dependencies = [
+ "crc32c",
+ "flate2",
+ "phf",
+ "pumpkin-nbt 0.2.2+26.3-26.70 (git+https://github.com/zinedinp/Pumpkin?branch=mod-zip)",
+ "pumpkin-util 0.2.2+26.3-26.70 (git+https://github.com/zinedinp/Pumpkin?branch=mod-zip)",
  "rand 0.10.3",
  "reqwest",
  "rustls",
@@ -3162,10 +3190,10 @@ name = "pumpkin-gametest"
 version = "0.2.2+26.3-26.70"
 dependencies = [
  "async-trait",
- "pumpkin-data",
+ "pumpkin-data 0.2.2+26.3-26.70",
  "pumpkin-macros",
- "pumpkin-nbt",
- "pumpkin-util",
+ "pumpkin-nbt 0.2.2+26.3-26.70",
+ "pumpkin-util 0.2.2+26.3-26.70",
  "pumpkin-world",
  "serde",
  "serde_json",
@@ -3180,9 +3208,9 @@ dependencies = [
  "bytes",
  "pumpkin-config",
  "pumpkin-core",
- "pumpkin-data",
+ "pumpkin-data 0.2.2+26.3-26.70",
  "pumpkin-protocol",
- "pumpkin-util",
+ "pumpkin-util 0.2.2+26.3-26.70",
  "rayon",
  "rustls",
  "serde_json",
@@ -3196,10 +3224,10 @@ dependencies = [
 name = "pumpkin-inventory"
 version = "0.2.2+26.3-26.70"
 dependencies = [
- "pumpkin-data",
- "pumpkin-nbt",
+ "pumpkin-data 0.2.2+26.3-26.70",
+ "pumpkin-nbt 0.2.2+26.3-26.70",
  "pumpkin-protocol",
- "pumpkin-util",
+ "pumpkin-util 0.2.2+26.3-26.70",
  "rand 0.10.3",
  "rustc-hash",
  "thiserror 2.0.21",
@@ -3220,10 +3248,11 @@ dependencies = [
 [[package]]
 name = "pumpkin-mod"
 version = "0.4.0+26.3-26.70"
+source = "git+https://github.com/zinedinp/pumpkin-mod?branch=main#5faeefeac07426a7f20901bed20615342a08af37"
 dependencies = [
  "flate2",
  "hex",
- "pumpkin-data",
+ "pumpkin-data 0.2.2+26.3-26.70 (git+https://github.com/zinedinp/Pumpkin?branch=mod-zip)",
  "semver",
  "serde",
  "serde_json",
@@ -3269,8 +3298,21 @@ dependencies = [
  "bytes",
  "criterion",
  "flate2",
- "pumpkin-codecs",
+ "pumpkin-codecs 0.2.2+26.3-26.70",
  "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "pumpkin-nbt"
+version = "0.2.2+26.3-26.70"
+source = "git+https://github.com/zinedinp/Pumpkin?branch=mod-zip#e2914a19ee735117102e2550322c1876f394f8b6"
+dependencies = [
+ "bytes",
+ "flate2",
+ "pumpkin-codecs 0.2.2+26.3-26.70 (git+https://github.com/zinedinp/Pumpkin?branch=mod-zip)",
  "thiserror 2.0.21",
  "tracing",
  "uuid",
@@ -3340,10 +3382,10 @@ dependencies = [
  "bytes",
  "cfb8",
  "flate2",
- "pumpkin-data",
+ "pumpkin-data 0.2.2+26.3-26.70",
  "pumpkin-macros",
- "pumpkin-nbt",
- "pumpkin-util",
+ "pumpkin-nbt 0.2.2+26.3-26.70",
+ "pumpkin-util 0.2.2+26.3-26.70",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -3372,12 +3414,30 @@ dependencies = [
  "md5",
  "num-traits",
  "proc-macro2",
- "pumpkin-codecs",
- "pumpkin-nbt",
+ "pumpkin-codecs 0.2.2+26.3-26.70",
+ "pumpkin-nbt 0.2.2+26.3-26.70",
  "quote",
  "serde",
  "serde_json",
  "syn 3.0.10",
+ "thiserror 2.0.21",
+ "uuid",
+]
+
+[[package]]
+name = "pumpkin-util"
+version = "0.2.2+26.3-26.70"
+source = "git+https://github.com/zinedinp/Pumpkin?branch=mod-zip#e2914a19ee735117102e2550322c1876f394f8b6"
+dependencies = [
+ "bytes",
+ "colored",
+ "dashmap",
+ "md5",
+ "num-traits",
+ "pumpkin-codecs 0.2.2+26.3-26.70 (git+https://github.com/zinedinp/Pumpkin?branch=mod-zip)",
+ "pumpkin-nbt 0.2.2+26.3-26.70 (git+https://github.com/zinedinp/Pumpkin?branch=mod-zip)",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "uuid",
 ]
@@ -3414,10 +3474,10 @@ dependencies = [
  "postcard",
  "pumpkin-auth",
  "pumpkin-core",
- "pumpkin-data",
+ "pumpkin-data 0.2.2+26.3-26.70",
  "pumpkin-inventory",
  "pumpkin-plugin-runtime",
- "pumpkin-util",
+ "pumpkin-util 0.2.2+26.3-26.70",
  "pumpkin-world",
  "serde",
  "serde_json",
@@ -3439,12 +3499,12 @@ dependencies = [
  "bytes",
  "pumpkin-config",
  "pumpkin-core",
- "pumpkin-data",
+ "pumpkin-data 0.2.2+26.3-26.70",
  "pumpkin-inventory",
  "pumpkin-macros",
- "pumpkin-nbt",
+ "pumpkin-nbt 0.2.2+26.3-26.70",
  "pumpkin-protocol",
- "pumpkin-util",
+ "pumpkin-util 0.2.2+26.3-26.70",
  "pumpkin-wasm-host-common",
  "pumpkin-world",
  "rand 0.10.3",
@@ -3464,14 +3524,14 @@ dependencies = [
  "bytes",
  "pumpkin-config",
  "pumpkin-core",
- "pumpkin-data",
+ "pumpkin-data 0.2.2+26.3-26.70",
  "pumpkin-inventory",
  "pumpkin-macros",
  "pumpkin-mod",
  "pumpkin-native-wit",
- "pumpkin-nbt",
+ "pumpkin-nbt 0.2.2+26.3-26.70",
  "pumpkin-protocol",
- "pumpkin-util",
+ "pumpkin-util 0.2.2+26.3-26.70",
  "pumpkin-wasm-host-common",
  "pumpkin-world",
  "rand 0.10.3",
@@ -3501,9 +3561,9 @@ dependencies = [
  "lz4-java-wrc",
  "md5",
  "pumpkin-config",
- "pumpkin-data",
- "pumpkin-nbt",
- "pumpkin-util",
+ "pumpkin-data 0.2.2+26.3-26.70",
+ "pumpkin-nbt 0.2.2+26.3-26.70",
+ "pumpkin-util 0.2.2+26.3-26.70",
  "rand 0.10.3",
  "rayon",
  "rustc-hash",
