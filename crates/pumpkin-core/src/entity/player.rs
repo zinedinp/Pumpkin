@@ -1550,14 +1550,16 @@ impl Player {
         let level = &world.level;
 
         // Decrement the value of watched chunks
-        let chunks_to_clean = level.mark_chunks_as_not_watched(radial_chunks);
+        let mut chunks_to_clean = level.mark_chunks_as_not_watched(radial_chunks);
+        world.retain_active_raid_entity_chunks(&mut chunks_to_clean);
         // Remove chunks with no watchers from the cache
         if !chunks_to_clean.is_empty() {
             world.remove_entities_in_chunks(&chunks_to_clean).await;
             level.clean_entity_chunks(&chunks_to_clean);
         }
         // Remove left over entries from all possiblily loaded chunks
-        let cleaned_chunks = level.clean_memory();
+        let mut cleaned_chunks = level.clean_memory();
+        world.retain_active_raid_entity_chunks(&mut cleaned_chunks);
         if !cleaned_chunks.is_empty() {
             world.remove_entities_in_chunks(&cleaned_chunks).await;
             level.clean_entity_chunks(&cleaned_chunks);
@@ -2353,6 +2355,7 @@ impl Player {
             dimension,
             position: final_block_pos,
             yaw,
+            pitch,
             force: forced,
         });
         true
@@ -2432,7 +2435,7 @@ impl Player {
                 return Some(CalculatedRespawnPoint {
                     position,
                     yaw: respawn_point.yaw,
-                    pitch: 0.0,
+                    pitch: respawn_point.pitch,
                     dimension: respawn_point.dimension.clone(),
                 });
             }
@@ -5162,9 +5165,13 @@ impl Player {
         let radial_chunks = self.watched_section.load().all_chunks_within();
         let level = &world.level;
         let chunks_to_clean = level.mark_chunks_as_not_watched(radial_chunks);
-        if !chunks_to_clean.is_empty() {
-            world.remove_entities_in_chunks(&chunks_to_clean).await;
-            level.clean_entity_chunks(&chunks_to_clean);
+        let mut entity_chunks_to_clean = chunks_to_clean.clone();
+        world.retain_active_raid_entity_chunks(&mut entity_chunks_to_clean);
+        if !entity_chunks_to_clean.is_empty() {
+            world
+                .remove_entities_in_chunks(&entity_chunks_to_clean)
+                .await;
+            level.clean_entity_chunks(&entity_chunks_to_clean);
         }
         for chunk in &chunks_to_clean {
             self.send_client_packet(&CUnloadChunk::new(chunk.x, chunk.y))
@@ -8762,6 +8769,7 @@ impl EntityBase for Player {
                 ]),
             );
             respawn_compound.put_float("angle", respawn.yaw);
+            respawn_compound.put_float("pitch", respawn.pitch);
             respawn_compound.put_bool("forced", respawn.force);
             nbt.put_compound("respawn", respawn_compound);
         }
@@ -8939,6 +8947,7 @@ impl EntityBase for Player {
                 BlockPos(Vector3::new(0, 0, 0))
             };
             let yaw = respawn_compound.get_float("angle").unwrap_or(0.0);
+            let pitch = respawn_compound.get_float("pitch").unwrap_or(0.0);
             let force = respawn_compound.get_bool("forced").unwrap_or(false);
             *self
                 .respawn_point
@@ -8947,6 +8956,7 @@ impl EntityBase for Player {
                 dimension: dim,
                 position: pos,
                 yaw,
+                pitch,
                 force,
             });
         } else if let (Some(x), Some(y), Some(z)) = (
@@ -8966,6 +8976,7 @@ impl EntityBase for Player {
                 dimension: dim,
                 position: BlockPos(Vector3::new(x, y, z)),
                 yaw: 0.0,
+                pitch: 0.0,
                 force,
             });
         }
@@ -9107,6 +9118,7 @@ pub struct RespawnPoint {
     pub dimension: Dimension,
     pub position: BlockPos,
     pub yaw: f32,
+    pub pitch: f32,
     pub force: bool,
 }
 

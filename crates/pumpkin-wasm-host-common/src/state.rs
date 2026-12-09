@@ -136,6 +136,8 @@ pub struct PluginHostState {
     /// The zip mod this plugin is a module of.
     pub mod_id: Option<String>,
     pub marketplace_metadata: Option<crate::signature::PumpkinMetadata>,
+    /// Host filesystem data folder path for native WIT plugins (which do not run inside a WASI preopen).
+    pub native_data_folder: Option<String>,
 }
 
 impl Default for PluginHostState {
@@ -163,6 +165,7 @@ impl PluginHostState {
             name: None,
             mod_id: None,
             marketplace_metadata: None,
+            native_data_folder: None,
         }
     }
 
