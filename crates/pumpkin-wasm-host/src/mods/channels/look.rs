@@ -40,8 +40,11 @@ pub struct Gathered {
 pub struct Providers(Mutex<Vec<Arc<dyn LookProvider>>>);
 
 impl Providers {
-    fn list(&self) -> Vec<Arc<dyn LookProvider>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    pub(crate) fn list(&self) -> Vec<Arc<dyn LookProvider>> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Adds `provider`; the first one makes online clients start asking.
@@ -69,7 +72,11 @@ impl Providers {
     /// `minecraft:register` with `melon:look` to a Java player, while any provider is loaded:
     /// only then does Melon ask.
     pub fn offer_channel(&self, player: &Player) {
-        let any = !self.0.lock().unwrap_or_else(PoisonError::into_inner).is_empty();
+        let any = !self
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty();
         if any && player.client.java().is_some() {
             player.try_send_client_packet(&CCustomPayload::new(
                 "minecraft:register",

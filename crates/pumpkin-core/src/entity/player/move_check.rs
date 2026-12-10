@@ -90,7 +90,11 @@ impl Player {
     /// `ticks` ticks from server tick `now`, and gives it vanilla's impulse grace for as long:
     /// no "moved wrongly" and no fall damage from the push.
     pub fn grant_move_allowance(&self, now: i32, ticks: i32, extra_speed: f64) {
-        *self.move_allowance.0.lock().unwrap_or_else(PoisonError::into_inner) =
+        *self
+            .move_allowance
+            .0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) =
             Some((extra_speed, now.saturating_add(ticks)));
         self.living_entity.apply_post_impulse_grace_time(ticks);
     }

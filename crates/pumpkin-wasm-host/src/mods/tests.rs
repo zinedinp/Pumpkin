@@ -8,12 +8,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::channels::look::Target;
 use crate::concurrent_store::LegacySyncReentry;
-use pumpkin_core::net::java::play::look::{Element, Target};
 use pumpkin_core::plugin::mods::ModHost;
 use pumpkin_core::plugin::player::player_chat::PlayerChatEvent;
 use pumpkin_core::server::Server;
 use pumpkin_mod::config::Value;
+use pumpkin_mod::proto::look::Element;
 use pumpkin_mod::{Manifest, ModuleKind, PreparedMod, PreparedModule, Side};
 
 use super::WasmModHost;
@@ -100,8 +101,8 @@ fn counter_mod(id: &str, kind: ModuleKind, path: PathBuf) -> PreparedMod {
 }
 
 /// The text of the look line mod `id` gives, if it gives one.
-async fn look_line(server: &Server, id: &str) -> Option<String> {
-    let providers = server.look_providers.load();
+async fn look_line(host: &WasmModHost, id: &str) -> Option<String> {
+    let providers = host.channels.look.list();
     let provider = providers.iter().find(|provider| provider.source() == id)?;
     let gathered = provider
         .gather(uuid::Uuid::nil(), Target::Block([0, 64, 0]))
@@ -117,7 +118,7 @@ async fn ticked_line(host: &WasmModHost, server: &Arc<Server>, id: &str) -> Stri
     for _ in 0..200 {
         host.tick(server);
         tokio::time::sleep(Duration::from_millis(10)).await;
-        let line = look_line(server, id).await.expect("the module answers");
+        let line = look_line(host, id).await.expect("the module answers");
         if !line.starts_with("ticks=0 ") {
             return line;
         }
@@ -152,7 +153,7 @@ async fn runs_and_stops(id: &str, kind: ModuleKind, path: PathBuf, plugin: bool)
     host.stop(&server).await;
     assert!(host.running().is_empty());
     assert_eq!(
-        look_line(&server, id).await,
+        look_line(&host, id).await,
         None,
         "its look provider is gone"
     );
@@ -206,7 +207,7 @@ async fn failed_init_leaves_the_module_off() {
     host.start_all(&server, &[counter_mod(id, ModuleKind::Wasm, path)])
         .await;
     assert!(host.running().is_empty(), "the module is off");
-    assert_eq!(look_line(&server, id).await, None);
+    assert_eq!(look_line(&host, id).await, None);
     host.tick(&server);
     host.stop(&server).await;
     server.stop();

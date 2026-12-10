@@ -1,8 +1,8 @@
 //! The optional `mod-server:look/provider` export: a module's lines for the
 //! look panel. The host handles `melon:look` and asks it.
 
-use crate::state::PluginHostState;
 use crate::mods::channels::look::Gathered;
+use crate::state::PluginHostState;
 use pumpkin_mod::proto::look::{self as protocol, Target};
 use wasmtime::AsContextMut;
 use wasmtime::component::{Instance, InstancePre};

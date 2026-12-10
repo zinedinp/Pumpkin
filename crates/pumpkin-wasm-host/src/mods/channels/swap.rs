@@ -66,8 +66,7 @@ fn can_swap(player: &Arc<Player>, use_item_on: &SUseItemOn) -> bool {
         return false;
     };
     let held = player.inventory().get_stack_in_hand(hand);
-    if Block::from_item_id(held.item.id).is_none()
-        || !player.can_interact_with_block_at(&pos, 1.0)
+    if Block::from_item_id(held.item.id).is_none() || !player.can_interact_with_block_at(&pos, 1.0)
     {
         return false;
     }

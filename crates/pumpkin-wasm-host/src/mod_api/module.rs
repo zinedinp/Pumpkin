@@ -6,8 +6,8 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crate::{concurrent_store::LegacySyncReentry, plugin::WasmPlugin, state::PluginHostState};
 use crate::mods::channels::look::Gathered;
+use crate::{concurrent_store::LegacySyncReentry, plugin::WasmPlugin, state::PluginHostState};
 use pumpkin_mod::proto::look::Target;
 use wasmtime::component::InstancePre;
 use wasmtime::{AsContextMut, Store, StoreContextMut};

@@ -24,12 +24,10 @@ fn answers_convert_to_the_protocol() {
         gathered.lines,
         vec![vec![
             pumpkin_mod::proto::look::Element::Text(r#"{"translate":"k"}"#.into()),
-            pumpkin_mod::proto::look::Element::Item(
-                pumpkin_mod::proto::look::ItemRef {
-                    id: "minecraft:coal".into(),
-                    count: 7,
-                }
-            ),
+            pumpkin_mod::proto::look::Element::Item(pumpkin_mod::proto::look::ItemRef {
+                id: "minecraft:coal".into(),
+                count: 7,
+            }),
             pumpkin_mod::proto::look::Element::Space(4),
         ]]
     );
