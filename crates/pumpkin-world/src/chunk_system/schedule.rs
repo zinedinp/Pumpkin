@@ -934,10 +934,12 @@ impl GenerationSchedule {
         }
     }
 
-    fn process_unload_queue(&mut self) {
+    fn process_unload_queue(&mut self, level: &Level) {
         if self.unload_chunks.is_empty() {
             return;
         }
+
+        let hook = level.chunk_save_hook();
 
         let mut unload_chunks = HashSetType::default();
         swap(&mut unload_chunks, &mut self.unload_chunks);
@@ -979,6 +981,9 @@ impl GenerationSchedule {
             if let Some(tmp) = holder.chunk {
                 match tmp {
                     Chunk::Level(chunk) => {
+                        if let Some(hook) = hook.as_ref() {
+                            hook.before_chunk_save(&chunk, true);
+                        }
                         // Save chunk to disk if dirty
                         if chunk.is_dirty() {
                             chunks.push((pos, Chunk::Level(chunk)));
@@ -1012,11 +1017,17 @@ impl GenerationSchedule {
         }
     }
 
-    fn save_all_chunk(&mut self, save_proto_chunk: bool) {
+    fn save_all_chunk(&mut self, save_proto_chunk: bool, level: &Level) {
         let mut chunks = Vec::with_capacity(self.chunk_map.len());
+        let hook = level.chunk_save_hook();
 
         for (pos, holder) in &mut self.chunk_map {
             if let Some(chunk) = &holder.chunk {
+                if let Chunk::Level(sync_chunk) = chunk
+                    && let Some(hook) = hook.as_ref()
+                {
+                    hook.before_chunk_save(sync_chunk, false);
+                }
                 let should_save = match chunk {
                     Chunk::Level(sync_chunk) => sync_chunk.is_dirty(),
                     Chunk::Proto(proto) => {
@@ -1356,16 +1367,16 @@ impl GenerationSchedule {
         loop {
             if level.should_unload.swap(false, Relaxed) {
                 self.garbage_collect_dependencies();
-                self.process_unload_queue();
+                self.process_unload_queue(level);
             }
             if level.should_save.swap(false, Relaxed) {
-                self.save_all_chunk(false);
+                self.save_all_chunk(false, level);
             }
             if level.shut_down_chunk_system.load(Relaxed) {
                 info!("Saving chunks before shutdown...");
                 self.garbage_collect_dependencies();
-                self.process_unload_queue();
-                self.save_all_chunk(true);
+                self.process_unload_queue(level);
+                self.save_all_chunk(true, level);
                 break;
             }
 
@@ -1386,7 +1397,7 @@ impl GenerationSchedule {
             // is what puts stale dependency holders into the queue in the first place.
             if self.last_unload.elapsed() >= std::time::Duration::from_secs(1) {
                 self.garbage_collect_dependencies();
-                self.process_unload_queue();
+                self.process_unload_queue(level);
                 self.check_waiting_tasks();
                 self.last_unload = std::time::Instant::now();
             }
@@ -1423,7 +1434,7 @@ impl GenerationSchedule {
                 if level.shut_down_chunk_system.load(Relaxed) {
                     self.queue.push(task);
                     info!("Shutdown detected during task processing, saving chunks...");
-                    self.save_all_chunk(true);
+                    self.save_all_chunk(true, level);
                     break 'out2;
                 }
 
@@ -1518,7 +1529,7 @@ impl GenerationSchedule {
                                 .is_err()
                         {
                             info!("IO read thread closed, saving remaining chunks...");
-                            self.save_all_chunk(true);
+                            self.save_all_chunk(true, level);
                             break 'out2;
                         }
                     } else {
@@ -1530,7 +1541,7 @@ impl GenerationSchedule {
                                 .is_err()
                         {
                             info!("IO read thread closed, saving remaining chunks...");
-                            self.save_all_chunk(true);
+                            self.save_all_chunk(true, level);
                             break 'out2;
                         }
 
@@ -1661,7 +1672,7 @@ impl GenerationSchedule {
                     .is_err()
             {
                 info!("IO read thread closed, saving remaining chunks...");
-                self.save_all_chunk(true);
+                self.save_all_chunk(true, level);
             }
 
             // 5. Wait for work or results
