@@ -475,6 +475,44 @@ impl Level {
         self.entity_saver.flush_due().await;
     }
 
+    /// MEMSTAT (temporary): chunks, block sections homogeneous/indexed/dense,
+    /// block bytes, biome bytes, light layers full, light bytes, heightmap
+    /// bytes, tick bytes, pending block entities, struct bytes.
+    pub fn memstat_chunks(&self) -> [usize; 12] {
+        let mut m = [0usize; 12];
+        for entry in self.loaded_chunks.iter() {
+            let c = entry.value();
+            m[0] += 1;
+            for s in c.section.block_sections.read().unwrap_or_else(std::sync::PoisonError::into_inner).iter() {
+                let (kind, bytes) = s.memstat();
+                m[1 + kind] += 1;
+                m[4] += bytes;
+            }
+            for s in c.section.biome_sections.read().unwrap_or_else(std::sync::PoisonError::into_inner).iter() {
+                m[5] += s.memstat().1;
+            }
+            let light = c.light_engine.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            for l in light.sky_light.iter().chain(light.block_light.iter()) {
+                if let crate::chunk::format::LightContainer::Full(a) = l {
+                    m[6] += 1;
+                    m[7] += a.len();
+                }
+            }
+            m[7] += (light.sky_light.len() + light.block_light.len()) * size_of::<crate::chunk::format::LightContainer>();
+            drop(light);
+            let h = c.heightmap.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            m[8] += [&h.world_surface, &h.motion_blocking, &h.motion_blocking_no_leaves]
+                .iter()
+                .map(|x| x.as_ref().map_or(0, |b| b.len() * 8))
+                .sum::<usize>();
+            drop(h);
+            m[9] += c.block_ticks.memstat() + c.fluid_ticks.memstat();
+            m[10] += c.pending_block_entities.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len();
+            m[11] += size_of::<crate::chunk::ChunkData>();
+        }
+        m
+    }
+
     pub fn loaded_chunk_count(&self) -> usize {
         self.loaded_chunks.len()
     }
