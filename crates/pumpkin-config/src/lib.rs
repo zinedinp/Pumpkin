@@ -20,8 +20,6 @@ use tracing::{debug, warn};
 pub mod fun;
 /// Server logging configuration options.
 pub mod logging;
-/// Zip-mod folder (content / WASM / native libs).
-pub mod mods;
 /// Networking and protocol configuration options.
 pub mod networking;
 /// Plugin management configuration options.
@@ -34,7 +32,6 @@ pub mod resource_pack;
 
 pub use chat::{AntiSpamConfig, ChatConfig};
 pub use commands::{CommandOverride, CommandsConfig};
-pub use mods::ModsConfig;
 pub use networking::auth::AuthenticationConfig;
 pub use networking::bedrock::BedrockConfig;
 pub use networking::book_size::BookSizeConfig;
@@ -213,9 +210,6 @@ pub struct AdvancedConfiguration {
     /// Plugin-related configuration.
     #[toml(default = Self::default().plugins)]
     pub plugins: PluginsConfig,
-    /// Zip mods in `mods/` (content, WASM, native cdylibs).
-    #[toml(default = Self::default().mods)]
-    pub mods: ModsConfig,
     /// Advancement configuration
     #[toml(default = Self::default().advancement)]
     pub advancement: AdvancementConfig,

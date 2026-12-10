@@ -24,7 +24,7 @@ use pumpkin_core::net::java::play::look::{self as server_look, Gathered, LookPro
 use pumpkin_core::plugin::mods::ModHost;
 use pumpkin_core::plugin::{BoxFuture, Context, PluginFuture, PluginMetadata};
 use pumpkin_core::server::Server;
-use pumpkin_mod::{ModuleKind, PreparedMod, PreparedModule};
+use pumpkin_mod::{ModError, ModsConfig, ModuleKind, PreparedMod, PreparedModule};
 use tracing::{error, info, warn};
 use wasmtime::component::Linker;
 use wasmtime::{Engine, Store};
@@ -36,6 +36,9 @@ mod tests;
 
 /// Runs the zip mods' server modules; see the [module docs](self).
 pub struct WasmModHost {
+    config: ModsConfig,
+    /// What `prepare` made, until `start` runs it.
+    prepared: Mutex<Vec<PreparedMod>>,
     legacy_sync_reentry: LegacySyncReentry,
     task_scheduler: Arc<TaskScheduler>,
     modules: Mutex<Vec<Arc<Running>>>,
@@ -70,11 +73,13 @@ struct Setup {
 }
 
 impl WasmModHost {
-    /// A host sharing `legacy_sync_reentry` with the plugin loaders, so calls between mods and
-    /// plugins are seen as one chain.
+    /// A host for the mods `config` names, sharing `legacy_sync_reentry` with the plugin loaders,
+    /// so calls between mods and plugins are seen as one chain.
     #[must_use]
-    pub fn new(legacy_sync_reentry: LegacySyncReentry) -> Self {
+    pub fn new(legacy_sync_reentry: LegacySyncReentry, config: ModsConfig) -> Self {
         Self {
+            config,
+            prepared: Mutex::new(Vec::new()),
             legacy_sync_reentry,
             task_scheduler: Arc::new(TaskScheduler::new()),
             modules: Mutex::new(Vec::new()),
@@ -90,8 +95,10 @@ impl WasmModHost {
     }
 
     async fn start_all(&self, server: &Arc<Server>, mods: &[PreparedMod]) {
-        let mods_dir = PathBuf::from(&server.advanced_config.mods.dir);
-        let setup = match Setup::new(&mods_dir) {
+        if mods.iter().all(|m| m.modules.is_empty()) {
+            return;
+        }
+        let setup = match Setup::new(&self.config.dir) {
             Ok(setup) => setup,
             Err(error) => {
                 error!("Zip mods: the mod host did not start: {error:#}");
@@ -443,8 +450,25 @@ async fn stop_module(server: &Arc<Server>, running: &Running, started: bool) {
 }
 
 impl ModHost for WasmModHost {
-    fn start<'a>(&'a self, server: &'a Arc<Server>, mods: &'a [PreparedMod]) -> BoxFuture<'a, ()> {
-        Box::pin(self.start_all(server, mods))
+    fn prepare(&self) -> Result<(), String> {
+        let mods = match pumpkin_mod::prepare_server(&self.config) {
+            Ok(mods) => mods,
+            Err(error @ ModError::Dependencies(_)) => return Err(error.to_string()),
+            Err(error) => {
+                error!("Zip mods: {error}");
+                Vec::new()
+            }
+        };
+        *self.prepared.lock().unwrap_or_else(PoisonError::into_inner) = mods;
+        Ok(())
+    }
+
+    fn start<'a>(&'a self, server: &'a Arc<Server>) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let mods =
+                std::mem::take(&mut *self.prepared.lock().unwrap_or_else(PoisonError::into_inner));
+            self.start_all(server, &mods).await;
+        })
     }
 
     fn tick(&self, server: &Arc<Server>) {

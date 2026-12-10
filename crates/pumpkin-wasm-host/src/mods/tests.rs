@@ -51,17 +51,24 @@ async fn test_server(dir: &Path) -> Arc<Server> {
         default_level_name: dir.join("world").to_string_lossy().into_owned(),
         ..Default::default()
     };
-    let mut advanced = pumpkin_config::AdvancedConfiguration::default();
-    advanced.mods.dir = dir.join("mods").to_string_lossy().into_owned();
     Server::new(
         basic,
-        advanced,
+        pumpkin_config::AdvancedConfiguration::default(),
         pumpkin_config::TelemetryConfig::default(),
         pumpkin_core::data::VanillaData::default(),
         Vec::new(),
     )
     .await
     .expect("a fresh world sets up")
+}
+
+/// A mod host for the `mods/` in `dir`.
+fn test_host(dir: &Path) -> WasmModHost {
+    let config = pumpkin_mod::ModsConfig {
+        dir: dir.join("mods"),
+        ..pumpkin_mod::ModsConfig::default()
+    };
+    WasmModHost::new(LegacySyncReentry::new(), config)
 }
 
 /// Mod `id` with the one server module `counter` at `path`.
@@ -125,8 +132,9 @@ async fn runs_and_stops(id: &str, kind: ModuleKind, path: PathBuf, plugin: bool)
     let config = [("greeting".to_owned(), Value::Text("hi".into()))];
     pumpkin_mod::live::publish(id, config.into_iter().collect());
 
-    let host = WasmModHost::new(LegacySyncReentry::new());
-    host.start(&server, &[counter_mod(id, kind, path)]).await;
+    let host = test_host(dir.path());
+    host.start_all(&server, &[counter_mod(id, kind, path)])
+        .await;
     assert_eq!(host.running().len(), 1, "the module started");
     assert!(
         server.plugin_manager.active_plugins().is_empty(),
@@ -194,8 +202,8 @@ async fn failed_init_leaves_the_module_off() {
     let config = [("fail_init".to_owned(), Value::Bool(true))];
     pumpkin_mod::live::publish(id, config.into_iter().collect());
 
-    let host = WasmModHost::new(LegacySyncReentry::new());
-    host.start(&server, &[counter_mod(id, ModuleKind::Wasm, path)])
+    let host = test_host(dir.path());
+    host.start_all(&server, &[counter_mod(id, ModuleKind::Wasm, path)])
         .await;
     assert!(host.running().is_empty(), "the module is off");
     assert_eq!(look_line(&server, id).await, None);

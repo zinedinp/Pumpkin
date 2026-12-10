@@ -307,69 +307,31 @@ pub enum ServerSetupError {
     },
     #[error("Failed to spawn the Server-Ticker thread: {0}")]
     TickerSpawn(std::io::Error),
-    /// The enabled zip mods do not fit together (dependencies, versions,
-    /// sides, incompatibilities).
-    #[error("{0}")]
-    Mods(pumpkin_mod::ModError),
+    /// The zip mods could not be prepared, such as mods that do not fit together.
+    #[error("Zip mods: {0}")]
+    Mods(String),
 }
 
 pub struct PumpkinServer {
     pub server: Arc<Server>,
     pub tcp_listener: Option<TcpListener>,
     pub nethernet_listener: Option<NetherNetListener>,
-    /// The zip mods prepared at start, for [`Self::start_mods`].
-    mods: Vec<pumpkin_mod::PreparedMod>,
+    /// Runs the zip mods it prepared, from [`Self::start_mods`] on.
+    mod_host: Option<Arc<dyn plugin::mods::ModHost>>,
     /// Whether this instance owns the process: on shutdown, a standalone server also stops the
     /// process, while an embedded server only ends its own world.
     standalone: bool,
 }
 
-/// Extract and compile `mods/*.zip` and register their data. Times go to the log (standalone and
-/// integrated). Mods that do not fit together stop the start; other failures are logged.
-/// Returns the prepared mods, whose server modules [`PumpkinServer::start_mods`] runs.
-async fn prepare_zip_mods(
-    advanced: &AdvancedConfiguration,
-) -> Result<Vec<pumpkin_mod::PreparedMod>, ServerSetupError> {
-    if !advanced.mods.enabled {
-        return Ok(Vec::new());
-    }
-    let mods = advanced.mods.clone();
-    match tokio::task::spawn_blocking(move || prepare_zip_mods_blocking(&mods)).await {
-        Ok(result) => result,
-        Err(join_error) => {
-            error!("mods prepare task failed: {join_error}");
-            Ok(Vec::new())
-        }
-    }
-}
-
-fn prepare_zip_mods_blocking(
-    config: &pumpkin_config::ModsConfig,
-) -> Result<Vec<pumpkin_mod::PreparedMod>, ServerSetupError> {
-    use pumpkin_mod::{PrepareOpts, Side, prepare};
-    let mods_dir = PathBuf::from(&config.dir);
-    let opts = PrepareOpts {
-        cache_dir: mods_dir.join(".cache"),
-        compile_source: config.compile_source,
-        mods_dir,
-        side: Side::Server,
+/// Lets `host` prepare the zip mods, off the async workers.
+async fn prepare_mods(host: Option<&Arc<dyn plugin::mods::ModHost>>) -> Result<(), ServerSetupError> {
+    let Some(host) = host.cloned() else {
+        return Ok(());
     };
-    match prepare(&opts, |_| {}) {
-        Ok(report) => {
-            info!(
-                "Zip mods: {} ready in {}ms",
-                report.mods.len(),
-                report.total_millis
-            );
-            pumpkin_mod::activate(&report.mods);
-            Ok(report.mods)
-        }
-        Err(error @ pumpkin_mod::ModError::Dependencies(_)) => Err(ServerSetupError::Mods(error)),
-        Err(error) => {
-            error!("zip mods: {error}");
-            Ok(Vec::new())
-        }
-    }
+    tokio::task::spawn_blocking(move || host.prepare())
+        .await
+        .map_err(|e| ServerSetupError::Mods(e.to_string()))?
+        .map_err(ServerSetupError::Mods)
 }
 
 impl PumpkinServer {
@@ -382,9 +344,10 @@ impl PumpkinServer {
         telemetry_config: TelemetryConfig,
         vanilla_data: VanillaData,
         plugin_loaders: Vec<Arc<dyn PluginLoader>>,
+        mod_host: Option<Arc<dyn plugin::mods::ModHost>>,
         standalone: bool,
     ) -> Result<Self, ServerSetupError> {
-        let mods = prepare_zip_mods(&advanced_config).await?;
+        prepare_mods(mod_host.as_ref()).await?;
         let server = Server::new(
             basic_config,
             advanced_config,
@@ -394,7 +357,7 @@ impl PumpkinServer {
         )
         .await?;
 
-        let result = Self::setup(server.clone(), standalone, mods).await;
+        let result = Self::setup(server.clone(), standalone, mod_host).await;
         if result.is_err() {
             // End what `Server::new` and `setup` already spawned, so the host keeps a clean process
             server.stop();
@@ -407,7 +370,7 @@ impl PumpkinServer {
     async fn setup(
         server: Arc<Server>,
         standalone: bool,
-        mods: Vec<pumpkin_mod::PreparedMod>,
+        mod_host: Option<Arc<dyn plugin::mods::ModHost>>,
     ) -> Result<Self, ServerSetupError> {
         #[cfg(target_family = "unix")]
         adjust_file_descriptor_limit();
@@ -471,7 +434,7 @@ impl PumpkinServer {
             server,
             tcp_listener,
             nethernet_listener,
-            mods,
+            mod_host,
             standalone,
         })
     }
@@ -581,22 +544,13 @@ impl PumpkinServer {
         duration
     }
 
-    /// Starts the zip mods' server modules on `host`, after [`Self::init_plugins`]. Without a
-    /// host (an embedder that passes none), says which mods' modules do not run.
-    pub async fn start_mods(&self, host: Option<Arc<dyn plugin::mods::ModHost>>) {
-        let with_modules = self.mods.iter().filter(|m| !m.modules.is_empty()).count();
-        if with_modules == 0 {
-            return;
-        }
-        let Some(host) = host else {
-            warn!(
-                "{with_modules} zip mod(s) have server modules, which this build cannot run \
-                 (it has no mod host)"
-            );
+    /// Starts the zip mods' server modules, after [`Self::init_plugins`].
+    pub async fn start_mods(&self) {
+        let Some(host) = &self.mod_host else {
             return;
         };
-        host.start(&self.server, &self.mods).await;
-        if self.server.mod_host.set(host).is_err() {
+        host.start(&self.server).await;
+        if self.server.mod_host.set(host.clone()).is_err() {
             warn!("Zip mods were started already");
         }
     }

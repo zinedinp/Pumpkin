@@ -131,10 +131,11 @@ impl WasmPluginLoader {
         }
     }
 
-    /// Creates the host of zip mods' server modules, sharing the same cross-plugin reentry policy.
+    /// Creates the host of the zip mods `config` names, sharing the same cross-plugin reentry
+    /// policy.
     #[must_use]
-    pub fn mod_host(&self) -> mods::WasmModHost {
-        mods::WasmModHost::new(self.legacy_sync_reentry.clone())
+    pub fn mod_host(&self, config: pumpkin_mod::ModsConfig) -> mods::WasmModHost {
+        mods::WasmModHost::new(self.legacy_sync_reentry.clone(), config)
     }
 
     /// Creates a [`NativeWitPluginLoader`] sharing the same cross-plugin reentry policy.
