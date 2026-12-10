@@ -1,7 +1,7 @@
-//! Melon's plugin channels on the server: `melon:look` (the look panel's lines), `melon:swap`
-//! (break and place in one step) and `melon:movement` (custom movement states). Plain Rust
-//! handlers on the player events the server fires for every plugin channel message; the
-//! payloads are `pumpkin_mod::proto`'s.
+//! Melon's plugin channels on the server, as handlers on the player events.
+//!
+//! `melon:look` gives the look panel's lines, `melon:swap` breaks and places in one step and
+//! `melon:movement` allows custom movement states. The payloads are `pumpkin_mod::proto`'s.
 
 pub mod look;
 mod movement;
