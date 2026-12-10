@@ -104,7 +104,10 @@ impl PackedIndices {
     const fn locate(&self, i: usize) -> (usize, u32) {
         let width_log = self.bits.trailing_zeros();
         let per_word_log = 6 - width_log;
-        (i >> per_word_log, ((i & ((1 << per_word_log) - 1)) as u32) << width_log)
+        (
+            i >> per_word_log,
+            ((i & ((1 << per_word_log) - 1)) as u32) << width_log,
+        )
     }
 
     #[inline]
@@ -125,7 +128,9 @@ impl PackedIndices {
         let (bits, mask) = (u32::from(self.bits), self.mask());
         self.words
             .iter()
-            .flat_map(move |&word| (0..64 / bits).map(move |slot| ((word >> (slot * bits)) & mask) as usize))
+            .flat_map(move |&word| {
+                (0..64 / bits).map(move |slot| ((word >> (slot * bits)) & mask) as usize)
+            })
             .take(volume)
     }
 
@@ -278,28 +283,6 @@ impl<'a> PackedKeys<'a> {
 pub enum PalettedContainer<V: Hash + Eq + Copy + Default, const DIM: usize> {
     Homogeneous(V),
     Heterogeneous(Box<HeterogeneousPaletteData<V, DIM>>),
-}
-
-impl<V: Hash + Eq + Copy + Default, const DIM: usize> PalettedContainer<V, DIM> {
-    /// MEMSTAT (temporary): 0 homogeneous, 1 indexed, 2 dense; heap bytes.
-    pub fn memstat(&self) -> (usize, usize) {
-        match self {
-            Self::Homogeneous(_) => (0, 0),
-            Self::Heterogeneous(data) => {
-                let (kind, cube) = match &data.storage {
-                    PaletteStorage::Packed(packed) => (1, packed.words.len() * 8),
-                    PaletteStorage::Dense(_) => (2, DIM * DIM * DIM * size_of::<V>()),
-                };
-                (
-                    kind,
-                    size_of::<HeterogeneousPaletteData<V, DIM>>()
-                        + cube
-                        + data.palette.capacity() * size_of::<V>()
-                        + data.counts.capacity() * 2,
-                )
-            }
-        }
-    }
 }
 
 impl<V: Hash + Eq + Copy + Default, const DIM: usize> PalettedContainer<V, DIM> {
@@ -715,11 +698,9 @@ impl<V: Hash + Eq + Copy + Default, const DIM: usize> PalettedContainer<V, DIM> 
                 PaletteStorage::Dense(cube) => {
                     Box::new(cube.as_flattened().as_flattened().iter().copied())
                 }
-                PaletteStorage::Packed(packed) => Box::new(
-                    packed
-                        .iter(Self::VOLUME)
-                        .map(|index| data.palette[index]),
-                ),
+                PaletteStorage::Packed(packed) => {
+                    Box::new(packed.iter(Self::VOLUME).map(|index| data.palette[index]))
+                }
             },
         }
     }

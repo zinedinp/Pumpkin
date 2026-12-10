@@ -18,18 +18,6 @@ struct ChunkTickSchedulerInner<T> {
     queued_ticks: FxHashSet<(BlockPos, T)>,
 }
 
-impl<T> ChunkTickScheduler<T> {
-    /// MEMSTAT (temporary): heap bytes.
-    pub fn memstat(&self) -> usize {
-        let inner = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        inner.as_ref().map_or(0, |i| {
-            size_of::<ChunkTickSchedulerInner<T>>()
-                + i.tick_queue.iter().map(|q| q.capacity() * size_of::<OrderedTick<T>>()).sum::<usize>()
-                + i.queued_ticks.capacity() * (size_of::<(BlockPos, T)>() + 1)
-        })
-    }
-}
-
 impl<'a, T: std::hash::Hash + Eq> ChunkTickScheduler<&'a T> {
     pub fn step_tick(&self) -> Vec<OrderedTick<&'a T>> {
         // Atomic update for the offset
