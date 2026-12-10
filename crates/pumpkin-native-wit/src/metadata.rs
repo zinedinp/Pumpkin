@@ -1,7 +1,6 @@
 //! Load-time WIT world discovery and structural ABI verification for native plugins.
 
 use std::collections::HashSet;
-use std::fmt::Write as _;
 use std::path::Path;
 
 use object::{NameOrOrdinal, Object, ObjectSymbol};
@@ -30,52 +29,6 @@ pub fn has_native_wit_world_symbol(path: &Path) -> bool {
 pub fn detect_native_wit_world_version(path: &Path) -> Option<String> {
     let bytes = std::fs::read(path).ok()?;
     detect_native_wit_world_version_in_bytes(&bytes)
-}
-
-/// Whether the native shared library at `path` exports the `wit-bindgen` world `world`.
-///
-/// `world` is written `namespace:package@version/world`, for example
-/// `mod-server:module@0.3.0/module`. Reads the symbols without `dlopen`. One library can export
-/// several worlds.
-#[must_use]
-pub fn exports_native_wit_world(path: &Path, world: &str) -> bool {
-    let Ok(bytes) = std::fs::read(path) else {
-        return false;
-    };
-    exports_native_wit_world_in_bytes(&bytes, world)
-}
-
-/// The symbol name `wit-bindgen` gives the metadata of `world`: `-` becomes `_`, other bytes
-/// outside `[A-Za-z0-9_]` become `X` and two hex digits.
-fn world_symbol(world: &str) -> String {
-    let mut symbol = String::from(WORLD_SYMBOL_PREFIX);
-    for byte in world.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' => symbol.push(char::from(byte)),
-            b'-' => symbol.push('_'),
-            _ => {
-                let _ = write!(symbol, "X{byte:02X}");
-            }
-        }
-    }
-    symbol
-}
-
-fn exports_native_wit_world_in_bytes(bytes: &[u8], world: &str) -> bool {
-    let Ok(file) = object::File::parse(bytes) else {
-        return false;
-    };
-    let wanted = world_symbol(world);
-    file.exports().is_ok_and(|exports| {
-        exports.flatten().any(|export| {
-            export_name_str(&export).is_some_and(|name| normalized_symbol_name(name) == wanted)
-        })
-    }) || file.dynamic_symbols().any(|sym| {
-        sym.is_definition()
-            && sym
-                .name()
-                .is_ok_and(|name| normalized_symbol_name(name) == wanted)
-    })
 }
 
 fn normalized_symbol_name(name: &str) -> &str {
@@ -579,7 +532,7 @@ fn typedefs_compatible(
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_pumpkin_world_version, validate_world_metadata, world_symbol};
+    use super::{parse_pumpkin_world_version, validate_world_metadata};
     use wit_component::StringEncoding;
     use wit_parser::{Resolve, UnresolvedPackageGroup};
 
@@ -595,18 +548,6 @@ mod tests {
             .map_err(|e| wasmtime::Error::msg(e.to_string()))?;
         wit_component::metadata::encode(&resolve, world_id, StringEncoding::UTF8, None, false)
             .map_err(|e| wasmtime::Error::msg(e.to_string()))
-    }
-
-    #[test]
-    fn world_symbols_are_mangled_like_wit_bindgen() {
-        assert_eq!(
-            world_symbol("mod-server:module@0.3.0/module"),
-            "__wit_bindgen_world_mod_serverX3AmoduleX400X2E3X2E0X2Fmodule"
-        );
-        assert_eq!(
-            world_symbol("pumpkin:plugin@0.2.0/plugin"),
-            "__wit_bindgen_world_pumpkinX3ApluginX400X2E2X2E0X2Fplugin"
-        );
     }
 
     #[test]

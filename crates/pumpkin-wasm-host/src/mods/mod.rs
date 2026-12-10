@@ -11,20 +11,20 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
+use crate::mod_api::module::{
+    self as mod_module, PLUGIN_WORLD, ServerModule, instantiate_component, prepare_component,
+};
+use crate::{
+    concurrent_store::{self, LegacyStore, LegacySyncReentry, TokioSpawner},
+    plugin::{WasmPlugin, scan_component_names},
+    scheduler::TaskScheduler,
+    state::PluginHostState,
+};
 use pumpkin_core::net::java::play::look::{self as server_look, Gathered, LookProvider, Target};
 use pumpkin_core::plugin::mods::ModHost;
 use pumpkin_core::plugin::{BoxFuture, Context, PluginFuture, PluginMetadata};
 use pumpkin_core::server::Server;
 use pumpkin_mod::{ModuleKind, PreparedMod, PreparedModule};
-use pumpkin_wasm_host_common::{
-    concurrent_store::{self, LegacyStore, LegacySyncReentry, StoreMode, TokioSpawner},
-    plugin::{PluginApiVersion, WasmPlugin, scan_component_names},
-    scheduler::TaskScheduler,
-    state::PluginHostState,
-};
-use pumpkin_wasm_host_v0_2::mod_api::module::{
-    self as mod_module, PLUGIN_WORLD, ServerModule, instantiate_component, prepare_component,
-};
 use tracing::{error, info, warn};
 use wasmtime::component::Linker;
 use wasmtime::{Engine, Store};
@@ -159,7 +159,7 @@ impl WasmModHost {
         let (module, metadata) = match module.kind {
             ModuleKind::Wasm => self.load_wasm(setup, &module.path, state).await?,
             ModuleKind::Native
-                if pumpkin_native_wit::exports_native_wit_world(&module.path, PLUGIN_WORLD) =>
+                if pumpkin_mod_native::exports_native_wit_world(&module.path, PLUGIN_WORLD) =>
             {
                 self.load_native_plugin(&module.path, state).await?
             }
@@ -256,19 +256,15 @@ impl WasmModHost {
             Some(plugin) => {
                 // The manifest's permissions hold, not those the metadata asks for.
                 let permissions = store.data().permissions.clone();
-                let metadata = pumpkin_wasm_host_v0_2::describe_plugin(
-                    &mut store,
-                    plugin,
-                    &self.legacy_sync_reentry,
-                )
-                .await?;
+                let metadata =
+                    crate::describe_plugin(&mut store, plugin, &self.legacy_sync_reentry).await?;
                 store.data_mut().permissions = permissions;
                 Some(metadata)
             }
             None => None,
         };
         let plugin_instance: Arc<dyn Any + Send + Sync> = match exports.plugin {
-            Some(plugin) => Arc::new(pumpkin_wasm_host_v0_2::Plugin::Wasm(Box::new(plugin))),
+            Some(plugin) => Arc::new(crate::Plugin::Wasm(Box::new(plugin))),
             None => Arc::new(()),
         };
         let store = self.start_store(store).await?;
@@ -292,7 +288,7 @@ impl WasmModHost {
         let engine = runtime::NATIVE_CONCURRENT_ENGINE
             .as_ref()
             .map_err(|error| wasmtime::Error::msg(error.clone()))?;
-        let (plugin, mut store) = pumpkin_wasm_host_v0_2::load_native_plugin(engine, path)?;
+        let (plugin, mut store) = crate::load_native_plugin(engine, path)?;
         *store.data_mut() = state;
         // SAFETY: a module of a mod the server operator enabled, like a native plugin in
         // `plugins/`.
@@ -339,12 +335,11 @@ impl WasmModHost {
             store,
             self.legacy_sync_reentry.clone(),
             Arc::new(TokioSpawner::new(tokio::runtime::Handle::current())),
-            StoreMode::Concurrent,
         )
         .await
     }
 
-    /// The plugin wrapper the v0.2 host functions find through the store data.
+    /// The plugin wrapper the plugin host functions find through the store data.
     async fn wrap(
         &self,
         store: LegacyStore,
@@ -353,7 +348,7 @@ impl WasmModHost {
     ) -> wasmtime::Result<Arc<WasmPlugin>> {
         let plugin = Arc::new(WasmPlugin {
             plugin_instance,
-            api_version: PluginApiVersion::V0_2,
+            api_version: "0.2.0".to_owned(),
             binding_language: Some(language.to_owned()),
             store,
             task_scheduler: Arc::clone(&self.task_scheduler),
@@ -385,15 +380,15 @@ impl Setup {
     fn new(mods_dir: &Path) -> wasmtime::Result<Self> {
         let cache_dir = mods_dir.join(".cache").join("components");
         std::fs::create_dir_all(&cache_dir)?;
-        let engine = runtime::new_engine(&cache_dir, StoreMode::Concurrent)?;
+        let engine = runtime::new_engine(&cache_dir)?;
         let mut linker = Linker::new(&engine);
         wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
         wasmtime_wasi_http::p2::add_only_http_to_linker_async(&mut linker)?;
         wasmtime_wasi::p3::add_to_linker(&mut linker)?;
         wasmtime_wasi_http::p3::add_to_linker(&mut linker)?;
-        pumpkin_wasm_host_v0_2::mod_api::add_to_linker(&mut linker)?;
+        crate::mod_api::add_to_linker(&mut linker)?;
         let mut plugin_linker = linker.clone();
-        pumpkin_wasm_host_v0_2::add_to_linker(&mut plugin_linker)?;
+        crate::add_to_linker(&mut plugin_linker)?;
         Ok(Self {
             engine,
             native_engine: Engine::new(&wasmtime::Config::new())?,

@@ -582,7 +582,7 @@ impl PumpkinServer {
     }
 
     /// Starts the zip mods' server modules on `host`, after [`Self::init_plugins`]. Without a
-    /// host (a build without the v0.2 plugin host), says which mods' modules do not run.
+    /// host (an embedder that passes none), says which mods' modules do not run.
     pub async fn start_mods(&self, host: Option<Arc<dyn plugin::mods::ModHost>>) {
         let with_modules = self.mods.iter().filter(|m| !m.modules.is_empty()).count();
         if with_modules == 0 {
@@ -591,7 +591,7 @@ impl PumpkinServer {
         let Some(host) = host else {
             warn!(
                 "{with_modules} zip mod(s) have server modules, which this build cannot run \
-                 (it lacks the `plugin-v0_2` feature)"
+                 (it has no mod host)"
             );
             return;
         };

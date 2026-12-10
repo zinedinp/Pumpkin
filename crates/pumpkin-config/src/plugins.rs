@@ -10,9 +10,7 @@ pub struct PluginsConfig {
     /// Whether the plugin system is enabled. If false, no plugins will be loaded.
     #[toml(default = Self::default().enabled)]
     pub enabled: bool,
-    /// Folder of WASM plugins, relative to the working directory or absolute.
-    /// Zip-mod prepare copies `server.wasm` here as `<id>.wasm`.
-    #[serde(default = "default_plugin_dir")]
+    /// Folder of plugins, relative to the working directory or absolute.
     #[toml(default = Self::default().dir)]
     pub dir: String,
     /// Whether to watch the plugins directory and automatically hot-reload modified plugins.
@@ -64,10 +62,6 @@ pub struct PluginsConfig {
     /// Whether Pumpkin should verify WASM plugin signatures before loading.
     #[toml(default = Self::default().verify_signatures)]
     pub verify_signatures: bool,
-}
-
-fn default_plugin_dir() -> String {
-    "./plugins".to_owned()
 }
 
 impl Default for PluginsConfig {

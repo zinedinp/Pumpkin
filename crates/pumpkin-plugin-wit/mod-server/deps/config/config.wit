@@ -1,4 +1,4 @@
-// GENERATED from pumpkin-mod wit/server; do not edit. Regenerate: PUMPKIN_BLESS_WIT=1 cargo test -p pumpkin-wasm-host-v0_2 mod_server_wit
+// GENERATED from pumpkin-mod wit/server; do not edit. Regenerate: PUMPKIN_BLESS_WIT=1 cargo test -p pumpkin-wasm-host mod_server_wit
 package mod-server:config@0.3.0;
 
 /// The config values of the zip mod a module belongs to, as its

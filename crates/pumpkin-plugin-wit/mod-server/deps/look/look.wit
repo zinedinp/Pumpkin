@@ -1,4 +1,4 @@
-// GENERATED from pumpkin-mod wit/server; do not edit. Regenerate: PUMPKIN_BLESS_WIT=1 cargo test -p pumpkin-wasm-host-v0_2 mod_server_wit
+// GENERATED from pumpkin-mod wit/server; do not edit. Regenerate: PUMPKIN_BLESS_WIT=1 cargo test -p pumpkin-wasm-host mod_server_wit
 package mod-server:look@0.3.0;
 
 /// The elements of a look panel line, as Melon draws them.

@@ -8,13 +8,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::concurrent_store::LegacySyncReentry;
 use pumpkin_core::net::java::play::look::{Element, Target};
 use pumpkin_core::plugin::mods::ModHost;
 use pumpkin_core::plugin::player::player_chat::PlayerChatEvent;
 use pumpkin_core::server::Server;
 use pumpkin_mod::config::Value;
 use pumpkin_mod::{Manifest, ModuleKind, PreparedMod, PreparedModule, Side};
-use pumpkin_wasm_host_common::concurrent_store::LegacySyncReentry;
 
 use super::WasmModHost;
 

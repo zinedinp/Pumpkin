@@ -20,7 +20,7 @@ pumpkin-mod-server = { git = "https://github.com/zinedinp/pumpkin-mod", branch =
 
 # The host's own plugin API, so the guest matches its WIT.
 [patch."https://github.com/zinedinp/Pumpkin"]
-pumpkin-plugin-api-v0_2 = { path = "../../../pumpkin-plugin-api-v0_2" }
+pumpkin-plugin-api = { path = "../../../pumpkin-plugin-api" }
 
 [profile.release]
 panic = "abort"
