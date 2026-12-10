@@ -25,6 +25,7 @@ use pumpkin_core::{
 
 use crate::bindings::PluginPre;
 pub use crate::bindings::pumpkin;
+pub use pumpkin_mod::ModsConfig;
 
 use wasmtime::component::{Accessor, HasSelf, InstancePre, Linker, Resource};
 use wasmtime::{Engine, Store};

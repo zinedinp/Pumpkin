@@ -117,7 +117,7 @@ pub async fn run(options: DedicatedServerOptions) {
         config.advanced.plugins.verify_signatures,
     ));
     let native_wit_loader = Arc::new(wasm_loader.native_wit_loader());
-    let mods_config = pumpkin_wasm_host::ModsConfig::load(&exec_dir.join("config"));
+    let mods_config = pumpkin_wasm_host::ModsConfig::load(&exec_dir);
     let mod_host: Option<Arc<dyn pumpkin_core::plugin::mods::ModHost>> =
         Some(Arc::new(wasm_loader.mod_host(mods_config)));
     let plugin_loaders: Vec<Arc<dyn PluginLoader>> = vec![wasm_loader, native_wit_loader];

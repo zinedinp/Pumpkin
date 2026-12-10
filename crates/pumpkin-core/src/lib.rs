@@ -33,7 +33,6 @@ use rustyline::history::FileHistory;
 use rustyline::{Config, error::ReadlineError};
 use std::collections::HashMap;
 use std::io::{ErrorKind, IsTerminal, stdin};
-use std::path::PathBuf;
 use std::process::exit;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -324,7 +323,9 @@ pub struct PumpkinServer {
 }
 
 /// Lets `host` prepare the zip mods, off the async workers.
-async fn prepare_mods(host: Option<&Arc<dyn plugin::mods::ModHost>>) -> Result<(), ServerSetupError> {
+async fn prepare_mods(
+    host: Option<&Arc<dyn plugin::mods::ModHost>>,
+) -> Result<(), ServerSetupError> {
     let Some(host) = host.cloned() else {
         return Ok(());
     };

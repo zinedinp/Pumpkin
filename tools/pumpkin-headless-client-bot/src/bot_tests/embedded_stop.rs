@@ -35,6 +35,7 @@ pub async fn run_embedded_stop_test(summary_lines: &mut Vec<String>) -> Result<(
         telemetry_config,
         VanillaData::default(),
         Vec::new(),
+        None,
         false,
     )
     .await

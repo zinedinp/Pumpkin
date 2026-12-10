@@ -3140,7 +3140,6 @@ dependencies = [
  "pumpkin-gametest",
  "pumpkin-inventory",
  "pumpkin-macros",
- "pumpkin-mod",
  "pumpkin-nbt",
  "pumpkin-protocol",
  "pumpkin-util",
