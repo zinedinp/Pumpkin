@@ -176,7 +176,7 @@ impl TemplatePiece {
             .get_bounding_box(&self.place_settings, self.template_position);
         let box_limit = self.piece.bounding_box;
 
-        for block in &self.template.blocks {
+        for block in self.template.blocks() {
             // Transform position to world coordinates
             let world_pos = self.transform_pos(block.pos);
 
@@ -185,14 +185,14 @@ impl TemplatePiece {
                 continue;
             }
 
-            let palette_entry = &self.template.palette[block.state as usize];
+            let palette_entry = &self.template.palette()[block.state as usize];
 
             // Structure blocks are data markers
             if palette_entry.name == "minecraft:structure_block" {
                 continue;
             }
 
-            let mut block_entity_nbt = block.nbt.clone();
+            let mut block_entity_nbt = block.nbt.as_deref().cloned();
             let jigsaw_entry: PaletteEntry;
             let placed_entry = if palette_entry.name == "minecraft:jigsaw" {
                 // Jigsaw blocks are replaced with final_state

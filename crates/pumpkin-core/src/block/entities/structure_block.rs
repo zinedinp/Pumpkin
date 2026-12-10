@@ -407,14 +407,14 @@ pub fn place_structure_template_in_world(
     let pivot = Vector3::new(0, 0, 0);
 
     for block_info in palette.blocks() {
-        if block_info.state.name == "minecraft:structure_void" {
+        let state = palette.state(block_info);
+        if state.name == "minecraft:structure_void" {
             continue;
         }
         if clamped_integrity < 1.0 && rng.next_f32() > clamped_integrity {
             continue;
         }
-        let Some(resolved_state) = BlockStateResolver::resolve(&block_info.state, rotation, mirror)
-        else {
+        let Some(resolved_state) = BlockStateResolver::resolve(state, rotation, mirror) else {
             continue;
         };
 

@@ -1527,6 +1527,11 @@ impl Player {
             .increment_custom(statistics::CustomStatistic::LeaveGame, 1);
         let world = self.world();
         world.remove_player(self, true).await;
+        // The sync handler and the connection hold this player, which holds
+        // them: break both cycles, or a player who left stays in memory with
+        // the world it was in.
+        self.screen_handler_sync_handler.clear_player();
+        self.client.clear_player();
 
         if matches!(self.client.as_ref(), ClientPlatform::SimulatedPlayer(_)) {
             return;

@@ -73,6 +73,15 @@ impl SyncHandler {
             .replace(player);
     }
 
+    /// Lets go of the player again, which holds this handler: a player that
+    /// left would otherwise stay alive through it.
+    pub fn clear_player(&self) {
+        self.player
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+    }
+
     /// Sends a full container content update.
     ///
     /// This sends all slots, the cursor item, and properties to the client.

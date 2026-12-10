@@ -747,7 +747,7 @@ impl JigsawBlock {
             return None;
         }
 
-        let nbt = block.nbt.as_ref()?;
+        let nbt = block.nbt.as_deref()?;
 
         // Resolve facing and up from orientation property
         let orientation = palette
@@ -1204,9 +1204,12 @@ mod tests {
         for element in &pool.elements {
             let template = element.first_template().expect("missing start template");
             assert!(
-                template.blocks.iter().any(|block| {
-                    JigsawBlock::from_template_block(block, &template.palette[block.state as usize])
-                        .is_some_and(|jigsaw| jigsaw.name == "minecraft:city_anchor")
+                template.blocks().iter().any(|block| {
+                    JigsawBlock::from_template_block(
+                        block,
+                        &template.palette()[block.state as usize],
+                    )
+                    .is_some_and(|jigsaw| jigsaw.name == "minecraft:city_anchor")
                 }),
                 "start template has no city_anchor"
             );
@@ -1331,9 +1334,9 @@ mod tests {
             "minecraft:pillager_outpost/feature_cage1",
         )
         .unwrap();
-        assert_eq!(cage.entities.len(), 1);
+        assert_eq!(cage.entities().len(), 1);
         assert_eq!(
-            cage.entities[0].nbt.get_string("id"),
+            cage.entities()[0].nbt.get_string("id"),
             Some("minecraft:iron_golem")
         );
 
@@ -1341,10 +1344,10 @@ mod tests {
             "minecraft:pillager_outpost/feature_cage_with_allays",
         )
         .unwrap();
-        assert_eq!(allay_cage.entities.len(), 2);
+        assert_eq!(allay_cage.entities().len(), 2);
         assert!(
             allay_cage
-                .entities
+                .entities()
                 .iter()
                 .all(|entity| entity.nbt.get_string("id") == Some("minecraft:allay"))
         );

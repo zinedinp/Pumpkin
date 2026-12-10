@@ -459,8 +459,8 @@ impl StructurePieceBase for OceanRuinPiece {
 
         let mut suspicious_count = 0;
 
-        for block in &self.template.blocks {
-            let palette_entry = &self.template.palette[block.state as usize];
+        for block in self.template.blocks() {
+            let palette_entry = &self.template.palette()[block.state as usize];
 
             if palette_entry.name == "minecraft:structure_void"
                 || palette_entry.name == "structure_void"

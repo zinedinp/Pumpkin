@@ -122,7 +122,7 @@ pub fn place_template_with_options(
     let mut context_rng = LegacyRand::from_seed(hash_block_pos(world_x, origin.y, world_z) as u64);
     let mut context = processor::ProcessorContext::new(origin, processors, &mut context_rng);
 
-    for block in &template.blocks {
+    for block in template.blocks() {
         // Rotate block position within template bounds
         let local_pos = rotation.transform_pos(block.pos, template.size);
 
@@ -137,14 +137,14 @@ pub fn place_template_with_options(
             continue;
         }
 
-        let palette_entry = &template.palette[block.state as usize];
+        let palette_entry = &template.palette()[block.state as usize];
 
         // Structure blocks are data markers.
         if palette_entry.name == "minecraft:structure_block" {
             continue;
         }
 
-        let mut block_entity_nbt = block.nbt.clone();
+        let mut block_entity_nbt = block.nbt.as_deref().cloned();
         let jigsaw_entry: PaletteEntry;
         let placed_entry = if !keep_jigsaws && palette_entry.name == "minecraft:jigsaw" {
             // Jigsaw blocks are replaced during template processing, before block entities are
@@ -264,7 +264,7 @@ pub(crate) fn place_template_entities(
     chunk_box: Option<&pumpkin_util::math::block_box::BlockBox>,
     finalize: bool,
 ) {
-    for entity in &template.entities {
+    for entity in template.entities() {
         let block_pos = rotation.transform_pos(entity.block_pos, template.size);
         let world_block_pos = Vector3::new(
             origin.x + block_pos.x,

@@ -11,10 +11,10 @@ use dashmap::DashMap;
 use super::{StructureTemplate, structure_template::TemplateError};
 
 /// How much memory the parsed templates may hold before the least recently
-/// used ones are dropped. All of vanilla's templates parsed take ~290 MiB
-/// (a bastion piece up to 6 MiB), and a world explored long enough would
-/// load them all; parsing one again from the embedded data takes ~0.1 ms
-/// on average. A dropped template stays alive while placement holds it.
+/// used ones are dropped. All of vanilla's templates parsed take ~41 MiB
+/// (a bastion piece up to 0.7 MiB) and fit; the budget bounds what
+/// datapacks add. Parsing one again from the embedded data takes ~26 µs on
+/// average. A dropped template stays alive while placement holds it.
 const BUDGET_BYTES: usize = 64 << 20;
 
 /// Vanilla's implicit namespace.

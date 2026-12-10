@@ -850,6 +850,16 @@ impl World {
         }
 
         self.level.shutdown().await;
+
+        // The level's portal and the entities hold this world (`WorldPortal`,
+        // `Entity::world`): left in place, they keep a stopped world, its
+        // level and the level's open region files alive in a process that
+        // outlives its server, such as an embedded one. All saved above.
+        self.level.world_portal.store(Arc::new(None));
+        self.entities.store(Arc::new(Vec::new()));
+        self.players.store(Arc::new(Vec::new()));
+        self.entity_tracker.entity_map.clear();
+        self.block_entities.clear();
     }
 
     /// Writes `entities` into the saved data of the chunks they are in. A live chunk is

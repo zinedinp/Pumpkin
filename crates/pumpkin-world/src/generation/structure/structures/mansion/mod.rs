@@ -276,8 +276,8 @@ impl MansionTemplatePiece {
         random: &mut RandomGenerator,
         chunk_box: &BlockBox,
     ) {
-        for template_block in &self.template.blocks {
-            let palette = &self.template.palette[template_block.state as usize];
+        for template_block in self.template.blocks() {
+            let palette = &self.template.palette()[template_block.state as usize];
             let position = self.world_position(template_block.pos);
             if !chunk_box.contains_pos(&position) {
                 continue;
@@ -317,7 +317,7 @@ impl MansionTemplatePiece {
             Self::place_block_entity(
                 chunk,
                 palette,
-                template_block.nbt.as_ref(),
+                template_block.nbt.as_deref(),
                 position,
                 random,
             );

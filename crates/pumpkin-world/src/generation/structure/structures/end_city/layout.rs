@@ -663,7 +663,7 @@ mod tests {
             "tower_top",
         ] {
             let template = get_template(&format!("end_city/{name}")).unwrap();
-            for palette in &template.palette {
+            for palette in template.palette() {
                 for rotation in [
                     Rotation::None,
                     Rotation::Clockwise90,
