@@ -494,7 +494,6 @@ pub use block_state::{BlockState, BlockStateId};
 pub use blocks::{Block, BlockId, PropertyLookupError, SpawnFloorPredicate};
 
 pub mod extra;
-pub mod mod_movement;
 
 #[cfg(feature = "material_rule")]
 #[rustfmt::skip]
