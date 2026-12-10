@@ -4,10 +4,18 @@
 //! embedded in the binary at compile time using `include_bytes!`.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use dashmap::DashMap;
 
 use super::{StructureTemplate, structure_template::TemplateError};
+
+/// How much memory the parsed templates may hold before the least recently
+/// used ones are dropped. All of vanilla's templates parsed take ~290 MiB
+/// (a bastion piece up to 6 MiB), and a world explored long enough would
+/// load them all; parsing one again from the embedded data takes ~0.1 ms
+/// on average. A dropped template stays alive while placement holds it.
+const BUDGET_BYTES: usize = 64 << 20;
 
 /// Vanilla's implicit namespace.
 const DEFAULT_NAMESPACE: &str = "minecraft";
@@ -30,8 +38,19 @@ fn canonicalize(name: &str) -> String {
 /// share a single entry.
 /// The cache is thread-safe and can be accessed from multiple threads.
 pub struct TemplateCache {
-    cache: DashMap<String, Arc<StructureTemplate>>,
+    cache: DashMap<String, Cached>,
     dynamic_templates: DashMap<String, Arc<[u8]>>,
+    /// The sum of the cached templates' [`StructureTemplate::heap_bytes`].
+    bytes: AtomicUsize,
+    /// Counts uses; a template's `used` is the count at its last use.
+    clock: AtomicU64,
+    budget: usize,
+}
+
+struct Cached {
+    template: Arc<StructureTemplate>,
+    bytes: usize,
+    used: AtomicU64,
 }
 
 impl Default for TemplateCache {
@@ -44,9 +63,43 @@ impl TemplateCache {
     /// Creates a new empty template cache.
     #[must_use]
     pub fn new() -> Self {
+        Self::with_budget(BUDGET_BYTES)
+    }
+
+    /// A cache that holds at most about `budget` bytes of parsed templates
+    /// (always the last one loaded, however large).
+    #[must_use]
+    pub fn with_budget(budget: usize) -> Self {
         Self {
             cache: DashMap::new(),
             dynamic_templates: DashMap::new(),
+            bytes: AtomicUsize::new(0),
+            clock: AtomicU64::new(0),
+            budget,
+        }
+    }
+
+    /// Drops the cached template `key`, if any.
+    fn forget(&self, key: &str) {
+        if let Some((_, cached)) = self.cache.remove(key) {
+            self.bytes.fetch_sub(cached.bytes, Ordering::Relaxed);
+        }
+    }
+
+    /// Drops the least recently used templates while over the budget,
+    /// keeping `keep` (the one just loaded).
+    fn evict(&self, keep: &str) {
+        while self.bytes.load(Ordering::Relaxed) > self.budget {
+            let oldest = self
+                .cache
+                .iter()
+                .filter(|entry| entry.key() != keep)
+                .min_by_key(|entry| entry.value().used.load(Ordering::Relaxed))
+                .map(|entry| entry.key().clone());
+            match oldest {
+                Some(key) => self.forget(&key),
+                None => break,
+            }
         }
     }
 
@@ -54,14 +107,14 @@ impl TemplateCache {
     pub fn register_template(&self, name: &str, bytes: Arc<[u8]>) {
         let key = canonicalize(name);
         self.dynamic_templates.insert(key.clone(), bytes);
-        self.cache.remove(&key);
+        self.forget(&key);
     }
 
     /// Removes a dynamically registered or cached template by name.
     pub fn remove_dynamic(&self, name: &str) {
         let key = canonicalize(name);
         self.dynamic_templates.remove(&key);
-        self.cache.remove(&key);
+        self.forget(&key);
     }
 
     /// Returns whether a dynamic template is currently registered for `name`.
@@ -74,7 +127,7 @@ impl TemplateCache {
     /// Clears all dynamically registered templates (e.g. during datapack reload).
     pub fn clear_dynamic(&self) {
         self.dynamic_templates.clear();
-        self.cache.clear();
+        self.clear();
     }
 
     /// Gets a template by `name`, loading it from embedded resources if not cached.
@@ -102,9 +155,10 @@ impl TemplateCache {
     pub fn get_or_error(&self, name: &str) -> Result<Arc<StructureTemplate>, TemplateError> {
         let key = canonicalize(name);
 
-        // Check cache first
-        if let Some(template) = self.cache.get(&key) {
-            return Ok(Arc::clone(&template));
+        let now = self.clock.fetch_add(1, Ordering::Relaxed);
+        if let Some(cached) = self.cache.get(&key) {
+            cached.used.store(now, Ordering::Relaxed);
+            return Ok(Arc::clone(&cached.template));
         }
 
         let mut template = if let Some(bytes) = self.dynamic_templates.get(&key) {
@@ -119,7 +173,18 @@ impl TemplateCache {
         template.name = Some(key.clone());
 
         let arc = Arc::new(template);
-        self.cache.insert(key, Arc::clone(&arc));
+        let bytes = arc.heap_bytes();
+        let cached = Cached {
+            template: Arc::clone(&arc),
+            bytes,
+            used: AtomicU64::new(now),
+        };
+        // Another thread may have loaded it meanwhile: count only one.
+        if let Some(old) = self.cache.insert(key.clone(), cached) {
+            self.bytes.fetch_sub(old.bytes, Ordering::Relaxed);
+        }
+        self.bytes.fetch_add(bytes, Ordering::Relaxed);
+        self.evict(&key);
         Ok(arc)
     }
 
@@ -147,9 +212,18 @@ impl TemplateCache {
         self.cache.is_empty()
     }
 
+    /// The parsed templates' memory, as [`StructureTemplate::heap_bytes`] counts it.
+    #[must_use]
+    pub fn bytes(&self) -> usize {
+        self.bytes.load(Ordering::Relaxed)
+    }
+
     /// Clears all cached templates.
     pub fn clear(&self) {
-        self.cache.clear();
+        let keys: Vec<String> = self.cache.iter().map(|entry| entry.key().clone()).collect();
+        for key in keys {
+            self.forget(&key);
+        }
     }
 }
 
@@ -199,4 +273,50 @@ pub const fn all_pool_names() -> &'static [&'static str] {
 #[must_use]
 pub const fn all_embedded_datapack_names() -> &'static [&'static str] {
     pumpkin_data::structure_template::all_embedded_datapack_names()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NAMES: [&str; 3] = [
+        "minecraft:bastion/units/air_base",
+        "minecraft:bastion/treasure/big_air_full",
+        "minecraft:bastion/hoglin_stable/air_base",
+    ];
+
+    #[test]
+    fn the_least_recently_used_templates_go_past_the_budget() {
+        let cache = TemplateCache::with_budget(usize::MAX);
+        let sizes: Vec<usize> = NAMES
+            .iter()
+            .map(|name| cache.get(name).expect("embedded").heap_bytes())
+            .collect();
+        assert_eq!(cache.bytes(), sizes.iter().sum::<usize>());
+        // Room for two of them: the first, unused since, goes.
+        let cache = TemplateCache::with_budget(sizes[1] + sizes[2]);
+        let first = cache.get(NAMES[0]).expect("embedded");
+        cache.get(NAMES[1]).expect("embedded");
+        cache.get(NAMES[0]).expect("embedded");
+        cache.get(NAMES[2]).expect("embedded");
+        assert_eq!(cache.len(), 2);
+        assert!(cache.bytes() <= sizes[1] + sizes[2]);
+        assert!(cache.cache.contains_key(NAMES[0]), "used more recently");
+        assert!(!cache.cache.contains_key(NAMES[1]));
+        // What placement still holds stays whole; asked again, it comes back.
+        assert_eq!(first.size, cache.get(NAMES[0]).expect("embedded").size);
+        assert!(cache.get(NAMES[1]).is_some());
+    }
+
+    #[test]
+    fn a_template_over_the_budget_is_still_kept_alone() {
+        let cache = TemplateCache::with_budget(1);
+        cache.get(NAMES[0]).expect("embedded");
+        assert_eq!(cache.len(), 1);
+        cache.get(NAMES[1]).expect("embedded");
+        assert_eq!(cache.len(), 1);
+        assert!(cache.cache.contains_key(NAMES[1]));
+        cache.clear();
+        assert_eq!((cache.len(), cache.bytes()), (0, 0));
+    }
 }

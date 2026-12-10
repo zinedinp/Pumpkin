@@ -1001,6 +1001,36 @@ impl StructureTemplate {
         Ok(template)
     }
 
+    /// About how many bytes of heap the parsed template holds: the block
+    /// lists, where every block keeps a palette entry (name and
+    /// properties) of its own, and their legacy copy. NBT is left out.
+    #[must_use]
+    pub fn heap_bytes(&self) -> usize {
+        // A block from malloc: its size rounded up, and a word for its header.
+        const fn alloc(bytes: usize) -> usize {
+            if bytes == 0 {
+                0
+            } else {
+                bytes.next_multiple_of(16) + 8
+            }
+        }
+        let entry = |e: &PaletteEntry| {
+            alloc(e.name.capacity())
+                + alloc(e.properties.capacity() * size_of::<pumpkin_data::Property>())
+        };
+        let mut bytes = 0;
+        for palette in &self.palettes {
+            bytes += alloc(palette.blocks.capacity() * size_of::<StructureBlockInfo>());
+            bytes += palette
+                .blocks
+                .iter()
+                .map(|b| entry(&b.state))
+                .sum::<usize>();
+        }
+        bytes += alloc(self.blocks.capacity() * size_of::<TemplateBlock>());
+        bytes + self.palette.iter().map(entry).sum::<usize>()
+    }
+
     /// Loads a structure template from a pre-parsed static template definition.
     pub fn from_static(
         static_template: &pumpkin_data::structure_template::StaticStructureTemplate,
