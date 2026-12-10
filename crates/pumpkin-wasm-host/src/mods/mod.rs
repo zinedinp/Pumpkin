@@ -20,7 +20,6 @@ use crate::{
     scheduler::TaskScheduler,
     state::PluginHostState,
 };
-use pumpkin_core::net::java::play::look::{self as server_look, Gathered, LookProvider, Target};
 use pumpkin_core::plugin::mods::ModHost;
 use pumpkin_core::plugin::{BoxFuture, Context, PluginFuture, PluginMetadata};
 use pumpkin_core::server::Server;
@@ -30,7 +29,10 @@ use wasmtime::component::Linker;
 use wasmtime::{Engine, Store};
 
 use crate::runtime::{self, Sandbox, StoreHandleConcurrentRunner};
+use channels::Channels;
+use channels::look::{Gathered, LookProvider, Providers, Target};
 
+pub mod channels;
 #[cfg(test)]
 mod tests;
 
@@ -39,6 +41,8 @@ pub struct WasmModHost {
     config: ModsConfig,
     /// What `prepare` made, until `start` runs it.
     prepared: Mutex<Vec<PreparedMod>>,
+    /// Melon's plugin channels, with the modules' look providers.
+    channels: Arc<Channels>,
     legacy_sync_reentry: LegacySyncReentry,
     task_scheduler: Arc<TaskScheduler>,
     modules: Mutex<Vec<Arc<Running>>>,
@@ -80,6 +84,7 @@ impl WasmModHost {
         Self {
             config,
             prepared: Mutex::new(Vec::new()),
+            channels: Arc::default(),
             legacy_sync_reentry,
             task_scheduler: Arc::new(TaskScheduler::new()),
             modules: Mutex::new(Vec::new()),
@@ -215,7 +220,7 @@ impl WasmModHost {
             .map_err(|error| format!("{error:#}"))
             .flatten();
         if let Err(error) = init {
-            stop_module(server, &running, false).await;
+            stop_module(server, &self.channels.look, &running, false).await;
             return Err(wasmtime::Error::msg(format!("init failed: {error}")));
         }
         if running.module.has_look() {
@@ -224,8 +229,8 @@ impl WasmModHost {
                 source: id.clone(),
                 warned: AtomicBool::new(false),
             });
-            server_look::register_provider(server, &provider);
-            *running.look.lock().unwrap_or_else(PoisonError::into_inner) = Some(provider);
+            *running.look.lock().unwrap_or_else(PoisonError::into_inner) = Some(provider.clone());
+            self.channels.look.register(server, provider);
         }
         Ok(running)
     }
@@ -409,7 +414,7 @@ impl Setup {
 
 /// Ends a module: `shutdown` (when `started`: its `init` went through), then the plugin's
 /// `on-unload` and what it registered.
-async fn stop_module(server: &Arc<Server>, running: &Running, started: bool) {
+async fn stop_module(server: &Arc<Server>, looks: &Providers, running: &Running, started: bool) {
     running.off.store(true, Ordering::SeqCst);
     let look = running
         .look
@@ -417,7 +422,7 @@ async fn stop_module(server: &Arc<Server>, running: &Running, started: bool) {
         .unwrap_or_else(PoisonError::into_inner)
         .take();
     if let Some(look) = look {
-        server_look::unregister_provider(server, &look);
+        looks.unregister(&look);
     }
     // A module whose `init` failed gets no `shutdown`; its plugin side still ends.
     if started && let Err(error) = running.module.shutdown().await {
@@ -465,6 +470,7 @@ impl ModHost for WasmModHost {
 
     fn start<'a>(&'a self, server: &'a Arc<Server>) -> BoxFuture<'a, ()> {
         Box::pin(async move {
+            self.channels.register(server);
             let mods =
                 std::mem::take(&mut *self.prepared.lock().unwrap_or_else(PoisonError::into_inner));
             self.start_all(server, &mods).await;
@@ -503,13 +509,13 @@ impl ModHost for WasmModHost {
                 std::mem::take(&mut *self.modules.lock().unwrap_or_else(PoisonError::into_inner));
             // Dependents first: mods start in dependency order.
             for running in modules.iter().rev() {
-                stop_module(server, running, true).await;
+                stop_module(server, &self.channels.look, running, true).await;
             }
         })
     }
 }
 
-/// A module's `look/provider` as the server's [`LookProvider`].
+/// A module's `look/provider` as a [`LookProvider`].
 struct ModLook {
     module: Weak<Running>,
     source: String,

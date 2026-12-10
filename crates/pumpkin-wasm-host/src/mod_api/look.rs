@@ -2,7 +2,7 @@
 //! look panel. The host handles `melon:look` and asks it.
 
 use crate::state::PluginHostState;
-use pumpkin_core::net::java::play::look::Gathered;
+use crate::mods::channels::look::Gathered;
 use pumpkin_mod::proto::look::{self as protocol, Target};
 use wasmtime::AsContextMut;
 use wasmtime::component::{Instance, InstancePre};
