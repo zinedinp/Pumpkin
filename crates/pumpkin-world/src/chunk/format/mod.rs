@@ -2004,14 +2004,9 @@ mod tests {
         use crate::chunk::ChunkData;
         use pumpkin_util::math::vector2::Vector2;
 
-        let block = pumpkin_data::mod_registry::register_simple_block(
-            "persist:chunk_block",
-            "Persist",
-            5.0,
-            6.0,
-            true,
-        )
-        .unwrap();
+        let block =
+            pumpkin_data::extra::add_copy("persist:chunk_block", &pumpkin_data::Block::IRON_BLOCK)
+                .unwrap();
         let id = block.default_state.id;
         let chunk = ChunkData::empty(0, 0);
         chunk.section.set_block_absolute_y(3, 70, 4, id);

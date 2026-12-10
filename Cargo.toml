@@ -386,3 +386,11 @@ rustls = { version = "0.23.48", default-features = false, features = [
 zip = { version = "9.5", default-features = false, features = [
     "deflate-flate2",
 ] }
+
+# pumpkin-mod depends on these crates by git; use this checkout so the server and
+# its mods share one pumpkin-data registry.
+[patch."https://github.com/zinedinp/Pumpkin"]
+pumpkin-codecs = { path = "crates/pumpkin-codecs" }
+pumpkin-data = { path = "crates/pumpkin-data" }
+pumpkin-nbt = { path = "crates/pumpkin-nbt" }
+pumpkin-util = { path = "crates/pumpkin-util" }

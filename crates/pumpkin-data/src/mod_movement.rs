@@ -1,11 +1,9 @@
 //! Custom movement states of mods (a dodge, a wall run): what the server
 //! allows over `melon:movement` and how far its checks bend for them.
 //!
-//! From `data/<ns>/movements/*.json` (via
-//! [`load_extracted_dir`](crate::mod_registry::load_extracted_dir)) or a
-//! plugin at runtime. The client side of a state is the mod's own code.
+//! From `data/<ns>/movements/*.json` (read by `pumpkin-mod`) or a plugin at
+//! runtime. The client side of a state is the mod's own code.
 
-use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 
 use serde::Deserialize;
@@ -86,19 +84,6 @@ pub fn movement(id: &str) -> Option<MovementSpec> {
 #[must_use]
 pub fn movements() -> Vec<MovementSpec> {
     lock().clone()
-}
-
-/// Registers one `data/<ns>/movements/*.json`.
-pub(crate) fn load_file(path: &Path) {
-    let parsed = crate::mod_registry::read_data_file::<MovementSpec>(path)
-        .and_then(|spec| register_movement(spec).map_err(|e| format!("{e:?}")));
-    if let Err(e) = parsed {
-        // pumpkin-data has no logger; a skipped mod movement must still show.
-        #[allow(clippy::print_stderr)]
-        {
-            eprintln!("mod movement {} unreadable: {e}", path.display());
-        }
-    }
 }
 
 #[cfg(test)]

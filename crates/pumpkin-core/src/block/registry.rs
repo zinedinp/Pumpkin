@@ -1719,14 +1719,9 @@ mod mod_block_tests {
 
     #[test]
     fn a_zip_mod_block_has_no_behaviour_and_does_not_panic() {
-        let block = pumpkin_data::mod_registry::register_simple_block(
-            "registry_test:block",
-            "Registry test",
-            5.0,
-            6.0,
-            true,
-        )
-        .unwrap();
+        let block =
+            pumpkin_data::extra::add_copy("registry_test:block", &pumpkin_data::Block::IRON_BLOCK)
+                .unwrap();
         assert!(default_registry().get_pumpkin_block(block.id).is_none());
     }
 }

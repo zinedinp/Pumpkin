@@ -302,12 +302,12 @@ impl BlockStateId {
     /// The total count of all registered block states.
     pub const COUNT: u16 = Self::STATE_COUNT;
 
-    // SAFETY: There must never be a BlockStateId where self.0 >= BlockStateId::STATE_COUNT + MOD_STATE_CAP
+    // SAFETY: There must never be a BlockStateId where self.0 >= BlockStateId::STATE_COUNT + extra::STATE_CAP
 
     #[inline]
     #[must_use]
     pub const fn new(inner: u16) -> Option<Self> {
-        if inner < Self::STATE_COUNT.saturating_add(crate::mod_registry::STATE_CAP) {
+        if inner < Self::STATE_COUNT.saturating_add(crate::extra::STATE_CAP) {
             return Some(Self(inner));
         }
         None
@@ -324,7 +324,7 @@ impl BlockStateId {
     #[inline]
     #[must_use]
     pub const fn new_or_air(inner: u16) -> Self {
-        if inner < Self::STATE_COUNT.saturating_add(crate::mod_registry::STATE_CAP) {
+        if inner < Self::STATE_COUNT.saturating_add(crate::extra::STATE_CAP) {
             return Self(inner);
         }
         Self::AIR
@@ -431,16 +431,22 @@ impl std::fmt::Display for BlockStateId {
 // state_flags
 const IS_AIR: u16 = 1 << 0;
 const BURNABLE: u16 = 1 << 1;
-pub(crate) const TOOL_REQUIRED: u16 = 1 << 2;
+/// [`BlockState::state_flags`] bit: needs the right tool to drop.
+pub const TOOL_REQUIRED: u16 = 1 << 2;
 const SIDED_TRANSPARENCY: u16 = 1 << 3;
 const REPLACEABLE: u16 = 1 << 4;
 const IS_LIQUID: u16 = 1 << 5;
-pub(crate) const IS_SOLID: u16 = 1 << 6;
-pub(crate) const IS_FULL_CUBE: u16 = 1 << 7;
-pub(crate) const IS_SOLID_BLOCK: u16 = 1 << 8;
+/// [`BlockState::state_flags`] bit: solid for movement.
+pub const IS_SOLID: u16 = 1 << 6;
+/// [`BlockState::state_flags`] bit: its collision is a full cube.
+pub const IS_FULL_CUBE: u16 = 1 << 7;
+/// [`BlockState::state_flags`] bit: a full solid block (`isSolidBlock`).
+pub const IS_SOLID_BLOCK: u16 = 1 << 8;
 const HAS_RANDOM_TICKS: u16 = 1 << 9;
-pub(crate) const IS_SOLID_RENDER: u16 = 1 << 10;
-pub(crate) const CAN_OCCLUDE: u16 = 1 << 11;
+/// [`BlockState::state_flags`] bit: a full opaque cube (`isSolidRender`).
+pub const IS_SOLID_RENDER: u16 = 1 << 10;
+/// [`BlockState::state_flags`] bit: hides what is behind it (`canOcclude`).
+pub const CAN_OCCLUDE: u16 = 1 << 11;
 const HAS_ANALOG_OUTPUT_SIGNAL: u16 = 1 << 12;
 const USE_SHAPE_FOR_LIGHT_OCCLUSION: u16 = 1 << 13;
 // codegen flag

@@ -2484,7 +2484,7 @@ pub fn build() -> TokenStream {
                 let name = name.strip_prefix("minecraft:").unwrap_or(name);
                 match name {
                     #type_from_name
-                    _ => crate::mod_registry::item_from_name(name),
+                    _ => crate::extra::item_by_name(name),
                 }
             }
 
@@ -2493,7 +2493,7 @@ pub fn build() -> TokenStream {
             pub fn from_id(id: u16) -> Option<&'static Self> {
                 match id {
                     #type_from_raw_id_arms
-                    _ => crate::mod_registry::item_from_id(id),
+                    _ => crate::extra::item(id),
                 }
             }
         }

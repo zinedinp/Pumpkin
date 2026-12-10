@@ -128864,7 +128864,7 @@ impl Item {
             "zombie_spawn_egg" => Some(&Self::ZOMBIE_SPAWN_EGG),
             "zombie_villager_spawn_egg" => Some(&Self::ZOMBIE_VILLAGER_SPAWN_EGG),
             "zombified_piglin_spawn_egg" => Some(&Self::ZOMBIFIED_PIGLIN_SPAWN_EGG),
-            _ => crate::mod_registry::item_from_name(name),
+            _ => crate::extra::item_by_name(name),
         }
     }
     #[doc = "Try to parse an item from a raw id."]
@@ -130529,7 +130529,7 @@ impl Item {
             1333 => Some(&Self::ZOMBIE_SPAWN_EGG),
             1336 => Some(&Self::ZOMBIE_VILLAGER_SPAWN_EGG),
             1363 => Some(&Self::ZOMBIFIED_PIGLIN_SPAWN_EGG),
-            _ => crate::mod_registry::item_from_id(id),
+            _ => crate::extra::item(id),
         }
     }
 }

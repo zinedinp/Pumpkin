@@ -12102,7 +12102,7 @@ impl BlockState {
         if raw < BlockStateId::STATE_COUNT {
             return unsafe { lookup(&mappings::BLOCK_STATES, raw) };
         }
-        match crate::mod_registry::state_at(raw) {
+        match crate::extra::state(raw) {
             Some(state) => state,
             None => Block::AIR.default_state,
         }
@@ -586797,7 +586797,7 @@ impl Block {
         mappings::BLOCK_FROM_NAME_MAP
             .get(name)
             .map(|id| Self::from_id(*id))
-            .or_else(|| crate::mod_registry::block_from_name(name))
+            .or_else(|| crate::extra::block_by_name(name))
     }
     #[doc = r" Try to get a block from a namespace prefixed name."]
     #[must_use]
@@ -586806,7 +586806,7 @@ impl Block {
         mappings::BLOCK_FROM_NAME_MAP
             .get(key)
             .map(|id| Self::from_id(*id))
-            .or_else(|| crate::mod_registry::block_from_name(key))
+            .or_else(|| crate::extra::block_by_name(key))
     }
     #[doc = r" Get a [`Block`] from a [`BlockId`]"]
     #[inline]
@@ -586816,7 +586816,7 @@ impl Block {
         if raw < BlockId::BLOCK_COUNT {
             return unsafe { lookup(&mappings::BLOCKS, raw) };
         }
-        match crate::mod_registry::block_at(raw) {
+        match crate::extra::block(raw) {
             Some(block) => block,
             None => unsafe { lookup(&mappings::BLOCKS, 0) },
         }
@@ -587974,7 +587974,7 @@ impl Block {
             300u16 => Some(Self::from_id(BlockId::OPEN_EYEBLOSSOM)),
             301u16 => Some(Self::from_id(BlockId::CLOSED_EYEBLOSSOM)),
             245u16 => Some(Self::from_id(BlockId::FIREFLY_BUSH)),
-            _ => crate::mod_registry::block_from_item_id(id),
+            _ => crate::extra::block_of_item(id),
         }
     }
     #[track_caller]
@@ -591248,7 +591248,7 @@ impl BlockId {
         if raw < BlockStateId::STATE_COUNT {
             return unsafe { *lookup(&mappings::BLOCK_ID_FROM_STATE_ID, raw) };
         }
-        match crate::mod_registry::block_of_state_at(raw) {
+        match crate::extra::block_of_state(raw) {
             Some(block) => block.id,
             None => BlockId::AIR,
         }

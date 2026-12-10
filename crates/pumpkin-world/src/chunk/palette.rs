@@ -1676,14 +1676,9 @@ mod tests {
 
     #[test]
     fn mod_block_state_survives_pump_and_anvil_round_trips() {
-        let block = pumpkin_data::mod_registry::register_simple_block(
-            "persist:block",
-            "Persist",
-            5.0,
-            6.0,
-            true,
-        )
-        .unwrap();
+        let block =
+            pumpkin_data::extra::add_copy("persist:block", &pumpkin_data::Block::IRON_BLOCK)
+                .unwrap();
         let id = block.default_state.id;
         let mut palette = BlockPalette::default();
         palette.set(1, 2, 3, id);

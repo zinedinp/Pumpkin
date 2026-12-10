@@ -1863,7 +1863,7 @@ pub fn build() -> TokenStream {
                 }
                 // A zip-mod state past the vanilla table; air if none is
                 // registered under that id.
-                match crate::mod_registry::state_at(raw) {
+                match crate::extra::state(raw) {
                     Some(state) => state,
                     None => Block::AIR.default_state,
                 }
@@ -1989,7 +1989,7 @@ pub fn build() -> TokenStream {
                 mappings::BLOCK_FROM_NAME_MAP
                     .get(name)
                     .map(|id| Self::from_id(*id))
-                    .or_else(|| crate::mod_registry::block_from_name(name))
+                    .or_else(|| crate::extra::block_by_name(name))
             }
 
             #[doc = r" Try to get a block from a namespace prefixed name."]
@@ -1999,7 +1999,7 @@ pub fn build() -> TokenStream {
                 mappings::BLOCK_FROM_NAME_MAP
                     .get(key)
                     .map(|id| Self::from_id(*id))
-                    .or_else(|| crate::mod_registry::block_from_name(key))
+                    .or_else(|| crate::extra::block_by_name(key))
             }
 
             /// Get a [`Block`] from a [`BlockId`]
@@ -2013,7 +2013,7 @@ pub fn build() -> TokenStream {
                 }
                 // A zip-mod block past the vanilla table; air if none is
                 // registered under that id.
-                match crate::mod_registry::block_at(raw) {
+                match crate::extra::block(raw) {
                     Some(block) => block,
                     // SAFETY: air is block 0.
                     None => unsafe { lookup(&mappings::BLOCKS, 0) },
@@ -2033,7 +2033,7 @@ pub fn build() -> TokenStream {
                 #[allow(unreachable_patterns)]
                 match id {
                     #(#block_from_item_id_arms)*
-                    _ => crate::mod_registry::block_from_item_id(id),
+                    _ => crate::extra::block_of_item(id),
                 }
             }
 
@@ -2070,7 +2070,7 @@ pub fn build() -> TokenStream {
                     // SAFETY: raw < STATE_COUNT, the table's length.
                     return unsafe { *lookup(&mappings::BLOCK_ID_FROM_STATE_ID, raw) };
                 }
-                match crate::mod_registry::block_of_state_at(raw) {
+                match crate::extra::block_of_state(raw) {
                     Some(block) => block.id,
                     None => BlockId::AIR,
                 }

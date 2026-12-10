@@ -8074,7 +8074,7 @@ impl Player {
     /// off hand unusable.
     pub fn off_hand_blocked(&self) -> bool {
         let main = self.inventory.get_stack_in_hand(Hand::Right);
-        pumpkin_data::mod_item::traits(main.item).two_handed
+        pumpkin_data::extra::item_traits(main.item).two_handed
     }
 
     /// Stop using an item
