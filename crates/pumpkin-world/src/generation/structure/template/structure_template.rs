@@ -211,14 +211,6 @@ pub struct StructureTemplate {
     pub author: String,
     pub name: Option<String>,
 
-    // Backward-compatible fields
-    // TODO: make these fields private with accessors. They are public now, so a
-    // caller can change them after the jigsaw cache is filled. The cache then
-    // goes stale. `load()` resets the cache, but a direct mutation does not.
-    pub palette: Vec<PaletteEntry>,
-    pub blocks: Vec<TemplateBlock>,
-    pub entities: Vec<TemplateEntity>,
-
     /// Jigsaw blocks parsed from the flat `blocks`/`palette` view, computed lazily
     /// on first use so placement never rescans the template's block list.
     jigsaw_blocks_cache: OnceLock<JigsawBlockCache>,
@@ -499,43 +491,80 @@ impl JigsawBlockInfo {
 }
 
 /// Represents a palette of block placements within a template.
-#[derive(Debug, Clone)]
+///
+/// Each state is kept once; a block names its state by index, so a template
+/// costs a few words a block rather than a name and properties of its own.
+#[derive(Debug, Clone, Default)]
 pub struct Palette {
-    blocks: Vec<StructureBlockInfo>,
-    cached_jigsaws: Option<Vec<JigsawBlockInfo>>,
+    states: Vec<PaletteEntry>,
+    blocks: Vec<TemplateBlock>,
 }
 
 impl Palette {
+    /// Builds a palette from blocks that each carry their state, keeping
+    /// every distinct state once. The blocks keep their order.
     #[must_use]
-    pub const fn new(blocks: Vec<StructureBlockInfo>) -> Self {
-        Self {
-            blocks,
-            cached_jigsaws: None,
-        }
+    pub fn new(blocks: Vec<StructureBlockInfo>) -> Self {
+        let mut ids = std::collections::HashMap::new();
+        let mut states = Vec::new();
+        let blocks = blocks
+            .into_iter()
+            .map(|info| {
+                let state = *ids.entry(info.state).or_insert_with_key(|state| {
+                    states.push(state.clone());
+                    states.len() as u32 - 1
+                });
+                TemplateBlock {
+                    pos: info.pos,
+                    state,
+                    nbt: info.nbt.map(Box::new),
+                }
+            })
+            .collect();
+        Self { states, blocks }
+    }
+
+    /// The palette's states, which the blocks' `state` index.
+    #[must_use]
+    pub fn states(&self) -> &[PaletteEntry] {
+        &self.states
     }
 
     #[must_use]
-    pub fn blocks(&self) -> &[StructureBlockInfo] {
+    pub fn blocks(&self) -> &[TemplateBlock] {
         &self.blocks
+    }
+
+    /// The state a block of this palette is placed with.
+    #[must_use]
+    pub fn state(&self, block: &TemplateBlock) -> &PaletteEntry {
+        &self.states[block.state as usize]
+    }
+
+    fn info(&self, block: &TemplateBlock) -> StructureBlockInfo {
+        StructureBlockInfo::new(
+            block.pos,
+            self.state(block).clone(),
+            block.nbt.as_deref().cloned(),
+        )
     }
 
     #[must_use]
     pub fn blocks_by_name(&self, filter: &str) -> Vec<StructureBlockInfo> {
         self.blocks
             .iter()
-            .filter(|b| b.state.name == filter)
-            .cloned()
+            .filter(|b| self.state(b).name == filter)
+            .map(|b| self.info(b))
             .collect()
     }
 
-    pub fn jigsaws(&mut self) -> &[JigsawBlockInfo] {
-        self.cached_jigsaws.get_or_insert_with(|| {
-            self.blocks
-                .iter()
-                .filter(|b| b.state.name == "minecraft:jigsaw")
-                .map(|b| JigsawBlockInfo::of(b.clone()))
-                .collect()
-        })
+    #[must_use]
+    pub fn jigsaws(&self) -> Vec<JigsawBlockInfo> {
+        self.blocks
+            .iter()
+            .filter(|b| self.state(b).name == "minecraft:jigsaw")
+            .map(|b| JigsawBlockInfo::of(self.info(b)))
+            .collect()
     }
 }
 
@@ -585,21 +614,19 @@ impl SimplePalette {
     }
 }
 
-/// A single block placement in the template (legacy format).
+/// A single block placement in the template: its state is an index into
+/// its palette's states.
 #[derive(Debug, Clone)]
 pub struct TemplateBlock {
     pub pos: Vector3<i32>,
     pub state: u32,
-    pub nbt: Option<NbtCompound>,
+    /// Boxed: few blocks have a block entity, and a bare compound would
+    /// double every block's size.
+    pub nbt: Option<Box<NbtCompound>>,
 }
 
-/// An entity to spawn when placing the template (legacy format).
-#[derive(Debug, Clone)]
-pub struct TemplateEntity {
-    pub pos: Vector3<f64>,
-    pub block_pos: Vector3<i32>,
-    pub nbt: NbtCompound,
-}
+/// An entity to spawn when placing the template.
+pub type TemplateEntity = StructureEntityInfo;
 
 impl StructureTemplate {
     pub const PALETTE_TAG: &'static str = "palette";
@@ -637,6 +664,23 @@ impl StructureTemplate {
         &mut self.palettes
     }
 
+    /// The first palette's states, which [`Self::blocks`] index.
+    #[must_use]
+    pub fn palette(&self) -> &[PaletteEntry] {
+        self.palettes.first().map_or(&[], Palette::states)
+    }
+
+    /// The first palette's blocks.
+    #[must_use]
+    pub fn blocks(&self) -> &[TemplateBlock] {
+        self.palettes.first().map_or(&[], Palette::blocks)
+    }
+
+    #[must_use]
+    pub fn entities(&self) -> &[TemplateEntity] {
+        &self.entity_info_list
+    }
+
     /// Returns the template's jigsaw blocks in template-local coordinates.
     ///
     /// Parsed once from the flat `blocks`/`palette` view and cached, rather than
@@ -653,14 +697,12 @@ impl StructureTemplate {
                     return JigsawBlockCache(meta.jigsaws.iter().map(JigsawBlock::from).collect());
                 }
 
+                let palette = self.palette();
                 JigsawBlockCache(
-                    self.blocks
+                    self.blocks()
                         .iter()
                         .filter_map(|block| {
-                            JigsawBlock::from_template_block(
-                                block,
-                                &self.palette[block.state as usize],
-                            )
+                            JigsawBlock::from_template_block(block, &palette[block.state as usize])
                         })
                         .collect(),
                 )
@@ -894,11 +936,9 @@ impl StructureTemplate {
         }
 
         let settings = StructurePlaceSettings::new().set_rotation(rotation);
-        let jigsaws = {
-            let palette = settings.get_random_palette(&self.palettes, position);
-            let mut pal_clone = palette.clone();
-            pal_clone.jigsaws().to_vec()
-        };
+        let jigsaws = settings
+            .get_random_palette(&self.palettes, position)
+            .jigsaws();
 
         let mut result = Vec::with_capacity(jigsaws.len());
         for jigsaw in jigsaws {
@@ -942,7 +982,8 @@ impl StructureTemplate {
         let palette = settings.get_random_palette(&self.palettes, position);
 
         for block_info in palette.blocks() {
-            if block_info.state.name == block {
+            let state = palette.state(block_info);
+            if state.name == block {
                 let block_pos = if absolute {
                     Self::calculate_relative_position(settings, block_info.pos) + position
                 } else {
@@ -951,8 +992,8 @@ impl StructureTemplate {
                 if bounding_box.is_none_or(|bb| bb.contains_pos(&block_pos)) {
                     result.push(StructureBlockInfo::new(
                         block_pos,
-                        block_info.state.rotate(settings.get_rotation()),
-                        block_info.nbt.clone(),
+                        state.rotate(settings.get_rotation()),
+                        block_info.nbt.as_deref().cloned(),
                     ));
                 }
             }
@@ -1001,9 +1042,8 @@ impl StructureTemplate {
         Ok(template)
     }
 
-    /// About how many bytes of heap the parsed template holds: the block
-    /// lists, where every block keeps a palette entry (name and
-    /// properties) of its own, and their legacy copy. NBT is left out.
+    /// About how many bytes of heap the parsed template holds: each
+    /// palette's states and blocks. NBT is left out.
     #[must_use]
     pub fn heap_bytes(&self) -> usize {
         // A block from malloc: its size rounded up, and a word for its header.
@@ -1018,17 +1058,13 @@ impl StructureTemplate {
             alloc(e.name.capacity())
                 + alloc(e.properties.capacity() * size_of::<pumpkin_data::Property>())
         };
-        let mut bytes = 0;
+        let mut bytes = alloc(self.palettes.capacity() * size_of::<Palette>());
         for palette in &self.palettes {
-            bytes += alloc(palette.blocks.capacity() * size_of::<StructureBlockInfo>());
-            bytes += palette
-                .blocks
-                .iter()
-                .map(|b| entry(&b.state))
-                .sum::<usize>();
+            bytes += alloc(palette.blocks.capacity() * size_of::<TemplateBlock>());
+            bytes += alloc(palette.states.capacity() * size_of::<PaletteEntry>());
+            bytes += palette.states.iter().map(entry).sum::<usize>();
         }
-        bytes += alloc(self.blocks.capacity() * size_of::<TemplateBlock>());
-        bytes + self.palette.iter().map(entry).sum::<usize>()
+        bytes
     }
 
     /// Loads a structure template from a pre-parsed static template definition.
@@ -1071,40 +1107,45 @@ impl StructureTemplate {
         let mut palettes = Vec::with_capacity(static_template.palettes.len());
 
         for static_palette in static_template.palettes {
-            let palette_entries: Vec<PaletteEntry> = static_palette
+            let mut states: Vec<PaletteEntry> = static_palette
                 .iter()
                 .map(PaletteEntry::from_static)
                 .collect();
+            let mut air = None;
 
-            let mut block_info_list = Vec::with_capacity(block_count);
+            let mut blocks = Vec::with_capacity(block_count);
             for chunk in static_template.packed_blocks.as_chunks::<4>().0 {
                 let pos = Vector3::new(chunk[0] as i32, chunk[1] as i32, chunk[2] as i32);
-                let state_idx = chunk[3] as usize;
-                let state = if state_idx < palette_entries.len() {
-                    palette_entries[state_idx].clone()
-                } else {
-                    PaletteEntry::new("minecraft:air".to_string())
-                };
-                let nbt = block_entities_map.get(&[pos.x, pos.y, pos.z]).cloned();
-                block_info_list.push(StructureBlockInfo::new(pos, state, nbt));
+                let state = Self::state_or_air(&mut states, &mut air, chunk[3] as usize);
+                let nbt = block_entities_map
+                    .get(&[pos.x, pos.y, pos.z])
+                    .cloned()
+                    .map(Box::new);
+                blocks.push(TemplateBlock { pos, state, nbt });
             }
-            palettes.push(Palette::new(block_info_list));
+            palettes.push(Palette { states, blocks });
         }
 
-        let mut template = Self {
+        Ok(Self {
             palettes,
             entity_info_list,
             size,
             author,
             name: None,
-            palette: Vec::new(),
-            blocks: Vec::new(),
-            entities: Vec::new(),
             jigsaw_blocks_cache: OnceLock::new(),
-        };
+        })
+    }
 
-        template.sync_legacy_fields();
-        Ok(template)
+    /// A block's index into `states`, or an air state's (added once, on
+    /// the first index past the end).
+    fn state_or_air(states: &mut Vec<PaletteEntry>, air: &mut Option<u32>, index: usize) -> u32 {
+        if index < states.len() {
+            return index as u32;
+        }
+        *air.get_or_insert_with(|| {
+            states.push(PaletteEntry::new("minecraft:air".to_string()));
+            states.len() as u32 - 1
+        })
     }
 
     /// Loads the structure template from an NBT compound matching vanilla 1:1.
@@ -1181,8 +1222,6 @@ impl StructureTemplate {
             }
         }
 
-        self.sync_legacy_fields();
-
         Ok(())
     }
 
@@ -1191,14 +1230,14 @@ impl StructureTemplate {
         palette_list: &[NbtTag],
         block_list: &[NbtTag],
     ) -> Result<(), TemplateError> {
-        let mut palette = SimplePalette::new();
-        for (i, tag) in palette_list.iter().enumerate() {
+        let mut states = Vec::with_capacity(palette_list.len());
+        for tag in palette_list {
             let NbtTag::Compound(entry_compound) = tag else {
                 return Err(TemplateError::InvalidFieldType("palette entry"));
             };
-            let entry = PaletteEntry::from_nbt_compound(entry_compound)?;
-            palette.add_mapping(entry, i);
+            states.push(PaletteEntry::from_nbt_compound(entry_compound)?);
         }
+        let mut air = None;
 
         let mut full_block_list = Vec::new();
         let mut block_entities_list = Vec::new();
@@ -1227,43 +1266,31 @@ impl StructureTemplate {
                 .get_int(Self::BLOCK_TAG_STATE)
                 .ok_or(TemplateError::MissingField("blocks.state"))?
                 as usize;
+            let state = Self::state_or_air(&mut states, &mut air, state_idx);
 
-            let state = palette
-                .state_for(state_idx)
+            let nbt = block_compound
+                .get_compound(Self::BLOCK_TAG_NBT)
                 .cloned()
-                .unwrap_or_else(|| PaletteEntry::new("minecraft:air".to_string()));
+                .map(Box::new);
 
-            let nbt = block_compound.get_compound(Self::BLOCK_TAG_NBT).cloned();
-
-            let info = StructureBlockInfo::new(Vector3::new(x, y, z), state, nbt);
-            Self::add_to_lists(
-                info,
-                &mut full_block_list,
-                &mut block_entities_list,
-                &mut other_blocks_list,
-            );
+            let block = TemplateBlock {
+                pos: Vector3::new(x, y, z),
+                state,
+                nbt,
+            };
+            if block.nbt.is_some() {
+                block_entities_list.push(block);
+            } else if Self::is_full_cube_block(&states[state as usize].name) {
+                full_block_list.push(block);
+            } else {
+                other_blocks_list.push(block);
+            }
         }
 
-        let block_info_list =
-            Self::build_info_list(full_block_list, block_entities_list, other_blocks_list);
-        self.palettes.push(Palette::new(block_info_list));
+        let blocks = Self::build_info_list(full_block_list, block_entities_list, other_blocks_list);
+        self.palettes.push(Palette { states, blocks });
 
         Ok(())
-    }
-
-    fn add_to_lists(
-        info: StructureBlockInfo,
-        full_block_list: &mut Vec<StructureBlockInfo>,
-        block_entities_list: &mut Vec<StructureBlockInfo>,
-        other_blocks_list: &mut Vec<StructureBlockInfo>,
-    ) {
-        if info.nbt.is_some() {
-            block_entities_list.push(info);
-        } else if Self::is_full_cube_block(&info.state.name) {
-            full_block_list.push(info);
-        } else {
-            other_blocks_list.push(info);
-        }
     }
 
     fn is_full_cube_block(name: &str) -> bool {
@@ -1287,11 +1314,11 @@ impl StructureTemplate {
     }
 
     fn build_info_list(
-        mut full_block_list: Vec<StructureBlockInfo>,
-        mut block_entities_list: Vec<StructureBlockInfo>,
-        mut other_blocks_list: Vec<StructureBlockInfo>,
-    ) -> Vec<StructureBlockInfo> {
-        let comparator = |a: &StructureBlockInfo, b: &StructureBlockInfo| {
+        mut full_block_list: Vec<TemplateBlock>,
+        mut block_entities_list: Vec<TemplateBlock>,
+        mut other_blocks_list: Vec<TemplateBlock>,
+    ) -> Vec<TemplateBlock> {
+        let comparator = |a: &TemplateBlock, b: &TemplateBlock| {
             a.pos
                 .y
                 .cmp(&b.pos.y)
@@ -1311,36 +1338,6 @@ impl StructureTemplate {
         result
     }
 
-    fn sync_legacy_fields(&mut self) {
-        if let Some(main_palette) = self.palettes.first() {
-            let mut simple_palette = SimplePalette::new();
-            let mut blocks = Vec::with_capacity(main_palette.blocks().len());
-            for b in main_palette.blocks() {
-                let state_id = simple_palette.id_for(b.state.clone());
-                blocks.push(TemplateBlock {
-                    pos: b.pos,
-                    state: state_id,
-                    nbt: b.nbt.clone(),
-                });
-            }
-            self.palette = simple_palette.entries;
-            self.blocks = blocks;
-        } else {
-            self.palette.clear();
-            self.blocks.clear();
-        }
-
-        self.entities = self
-            .entity_info_list
-            .iter()
-            .map(|e| TemplateEntity {
-                pos: e.pos,
-                block_pos: e.block_pos,
-                nbt: e.nbt.clone(),
-            })
-            .collect();
-    }
-
     /// Saves this structure template to an NBT compound matching vanilla 1:1.
     #[must_use]
     pub fn save(&self) -> NbtCompound {
@@ -1358,9 +1355,9 @@ impl StructureTemplate {
             }
 
             let mut block_list = Vec::new();
-            let main_palette_blocks = self.palettes[0].blocks();
+            let main_palette = &self.palettes[0];
 
-            for (i, block_info) in main_palette_blocks.iter().enumerate() {
+            for (i, block_info) in main_palette.blocks().iter().enumerate() {
                 let mut block_tag = NbtCompound::new();
                 let pos_tags = vec![
                     NbtTag::Int(block_info.pos.x),
@@ -1369,17 +1366,18 @@ impl StructureTemplate {
                 ];
                 block_tag.put_list(Self::BLOCK_TAG_POS, pos_tags);
 
-                let id = palettes[0].id_for(block_info.state.clone());
+                let id = palettes[0].id_for(main_palette.state(block_info).clone());
                 block_tag.put_int(Self::BLOCK_TAG_STATE, id as i32);
 
-                if let Some(nbt) = &block_info.nbt {
+                if let Some(nbt) = block_info.nbt.as_deref() {
                     block_tag.put_compound(Self::BLOCK_TAG_NBT, nbt.clone());
                 }
 
                 block_list.push(NbtTag::Compound(block_tag));
 
                 for p in 1..self.palettes.len() {
-                    let state = self.palettes[p].blocks()[i].state.clone();
+                    let palette = &self.palettes[p];
+                    let state = palette.state(&palette.blocks()[i]).clone();
                     palettes[p].add_mapping(state, id as usize);
                 }
             }
@@ -1483,18 +1481,18 @@ impl StructureTemplate {
     }
 
     #[must_use]
-    pub const fn block_count(&self) -> usize {
-        self.blocks.len()
+    pub fn block_count(&self) -> usize {
+        self.blocks().len()
     }
 
     #[must_use]
     pub fn has_block_entities(&self) -> bool {
-        self.blocks.iter().any(|b| b.nbt.is_some())
+        self.blocks().iter().any(|b| b.nbt.is_some())
     }
 
     #[must_use]
     pub const fn has_entities(&self) -> bool {
-        !self.entities.is_empty()
+        !self.entity_info_list.is_empty()
     }
 }
 
@@ -1529,7 +1527,7 @@ mod tests {
         );
         let template = StructureTemplate::from_nbt_bytes(bytes).expect("failed to load template");
 
-        let palette = &template.palette;
+        let palette = template.palette();
         assert!(!palette.is_empty(), "the palette must not be empty");
         assert!(
             palette.iter().any(|entry| entry.name == "minecraft:ice"),
