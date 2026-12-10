@@ -357,26 +357,6 @@ impl Context {
         }
     }
 
-    /// Allows a custom movement state (`melon:movement`), or replaces its
-    /// spec, and tells the players' clients.
-    // TODO(mods): native plugins only; the WIT world of wasm plugins has
-    // neither this nor the move checks below.
-    pub fn register_movement(
-        &self,
-        spec: pumpkin_data::mod_movement::MovementSpec,
-    ) -> Result<(), pumpkin_data::mod_movement::MovementError> {
-        pumpkin_data::mod_movement::register_movement(spec)?;
-        crate::entity::player::custom_movement::broadcast_allowed(&self.server);
-        Ok(())
-    }
-
-    /// Stops allowing the custom movement state `id`.
-    pub fn unregister_movement(&self, id: &str) {
-        if pumpkin_data::mod_movement::unregister_movement(id) {
-            crate::entity::player::custom_movement::broadcast_allowed(&self.server);
-        }
-    }
-
     /// Adds a check every client move must pass (after vanilla's).
     pub fn register_move_check(
         &self,

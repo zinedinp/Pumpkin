@@ -2,8 +2,8 @@
 //!
 //! The checks are a list on the [`Server`](crate::server::Server): vanilla's
 //! two by default, and plugins add their own (an anticheat) or drop one.
-//! A rejected move snaps the client back. Custom movement states
-//! ([`super::custom_movement`]) widen them for a few ticks.
+//! A rejected move snaps the client back. A [`MoveAllowance`] (a mod's
+//! dodge) widens them for a few ticks.
 //!
 //! The vehicle a player steers runs the same checks
 //! (`handleMoveVehicle`), with [`Mover::Vehicle`] in the attempt.
@@ -50,7 +50,7 @@ pub struct MoveAttempt<'a> {
     pub packets: i32,
     /// `isFallFlying`.
     pub fall_flying: bool,
-    /// Extra blocks per tick a custom movement state grants right now.
+    /// Extra blocks per tick the player's [`MoveAllowance`] grants right now.
     pub extra_speed: f64,
     /// The tick rate runs normally (not frozen or stepping).
     pub runs_normally: bool,
@@ -67,6 +67,33 @@ pub trait MoveCheck: Send + Sync {
     fn name(&self) -> &'static str;
 
     fn check(&self, player: &Player, attempt: &MoveAttempt<'_>) -> MoveVerdict;
+}
+
+/// Extra blocks per tick "moved too quickly" accepts until a server tick.
+#[derive(Default)]
+pub struct MoveAllowance(Mutex<Option<(f64, i32)>>);
+
+impl MoveAllowance {
+    /// The extra speed at server tick `tick`.
+    #[must_use]
+    pub fn extra_speed(&self, tick: i32) -> f64 {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .filter(|(_, until)| tick < *until)
+            .map_or(0.0, |(speed, _)| speed)
+    }
+}
+
+impl Player {
+    /// Lets this player move `extra_speed` blocks per tick faster than the checks expect, for
+    /// `ticks` ticks from server tick `now`, and gives it vanilla's impulse grace for as long:
+    /// no "moved wrongly" and no fall damage from the push.
+    pub fn grant_move_allowance(&self, now: i32, ticks: i32, extra_speed: f64) {
+        *self.move_allowance.0.lock().unwrap_or_else(PoisonError::into_inner) =
+            Some((extra_speed, now.saturating_add(ticks)));
+        self.living_entity.apply_post_impulse_grace_time(ticks);
+    }
 }
 
 /// Vanilla's checks, in vanilla's order.

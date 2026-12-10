@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::{concurrent_store::LegacySyncReentry, plugin::WasmPlugin, state::PluginHostState};
 use pumpkin_core::net::java::play::look::Gathered;
-use pumpkin_protocol::java::melon_look::Target;
+use pumpkin_mod::proto::look::Target;
 use wasmtime::component::InstancePre;
 use wasmtime::{AsContextMut, Store, StoreContextMut};
 

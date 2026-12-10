@@ -23,14 +23,14 @@ fn answers_convert_to_the_protocol() {
     assert_eq!(
         gathered.lines,
         vec![vec![
-            pumpkin_protocol::java::melon_look::Element::Text(r#"{"translate":"k"}"#.into()),
-            pumpkin_protocol::java::melon_look::Element::Item(
-                pumpkin_protocol::java::melon_look::ItemRef {
+            pumpkin_mod::proto::look::Element::Text(r#"{"translate":"k"}"#.into()),
+            pumpkin_mod::proto::look::Element::Item(
+                pumpkin_mod::proto::look::ItemRef {
                     id: "minecraft:coal".into(),
                     count: 7,
                 }
             ),
-            pumpkin_protocol::java::melon_look::Element::Space(4),
+            pumpkin_mod::proto::look::Element::Space(4),
         ]]
     );
 }

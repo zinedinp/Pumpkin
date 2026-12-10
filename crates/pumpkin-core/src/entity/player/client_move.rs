@@ -264,7 +264,7 @@ impl Player {
                 first_good,
                 packets,
                 fall_flying: entity.is_fall_flying(),
-                extra_speed: self.custom_movement.extra_speed(tick),
+                extra_speed: self.move_allowance.extra_speed(tick),
                 runs_normally: server.tick_rate_manager.runs_normally(),
             };
             if move_check::run(&server.move_checks.load(), self, &attempt) == MoveVerdict::Reject {

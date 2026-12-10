@@ -3,7 +3,7 @@
 
 use crate::state::PluginHostState;
 use pumpkin_core::net::java::play::look::Gathered;
-use pumpkin_protocol::java::melon_look::{self as protocol, Target};
+use pumpkin_mod::proto::look::{self as protocol, Target};
 use wasmtime::AsContextMut;
 use wasmtime::component::{Instance, InstancePre};
 

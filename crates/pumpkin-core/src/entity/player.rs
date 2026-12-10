@@ -2,7 +2,6 @@ pub mod advancement;
 pub mod client_move;
 pub mod client_push;
 pub mod client_vehicle_move;
-pub mod custom_movement;
 pub mod move_check;
 mod shoulders;
 pub mod simulated_player;
@@ -687,8 +686,8 @@ pub struct Player {
     pub teleport_id_count: AtomicI32,
     /// The pending teleport information, including the teleport ID and target location.
     pub awaiting_teleport: Mutex<Option<(VarInt, Vector3<f64>)>>,
-    /// Registered channels and custom movement states (`melon:movement`).
-    pub custom_movement: custom_movement::CustomMovement,
+    /// Extra speed the move checks accept for a while.
+    pub move_allowance: move_check::MoveAllowance,
     /// The move checks' per-tick counters.
     pub move_check: move_check::MoveCheckState,
     /// The coordinates of the chunk section the player is currently watching.
@@ -1000,7 +999,7 @@ impl Player {
             gameprofile,
             client,
             awaiting_teleport: Mutex::new(None),
-            custom_movement: custom_movement::CustomMovement::default(),
+            move_allowance: move_check::MoveAllowance::default(),
             move_check: move_check::MoveCheckState::default(),
             breath_manager: BreathManager::default(),
             // TODO: Load this from previous instance
@@ -6446,7 +6445,7 @@ impl Player {
 
     /// Checks shared by both dig actions: Pumpkin's item behaviour hook and the vanilla
     /// spectator, creative tool and adventure `can_break` restrictions.
-    pub(crate) fn cannot_mine_block(
+    pub fn cannot_mine_block(
         &self,
         server: Option<&Server>,
         block: &Block,

@@ -4254,7 +4254,6 @@ impl World {
         )
         .color_named(NamedColor::Yellow);
 
-        crate::net::java::play::look::offer_channel(player, server);
         let mut event = PlayerJoinEvent::new(player.clone(), msg_comp);
         event = server.plugin_manager.fire(server, event).await;
 
