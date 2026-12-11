@@ -149,6 +149,19 @@ impl PendingConnection {
         server: &Arc<Server>,
         profile: &GameProfile,
     ) -> Option<PacketHandlerResult> {
+        if !self.mods_checked
+            && let Some(query) = server.mod_host.get().and_then(|host| host.login_query())
+        {
+            // The login goes on once the client answers: `handle_plugin_response`.
+            self.mods_query = Some(profile.clone());
+            self.send_packet_now(&CLoginPluginRequest::new(
+                MODS_QUERY_ID.into(),
+                &query.channel,
+                &query.data,
+            ))
+            .await;
+            return None;
+        }
         let mut pre_login_event =
             crate::plugin::api::events::player::async_player_pre_login::AsyncPlayerPreLoginEvent {
                 player_name: profile.name.clone(),

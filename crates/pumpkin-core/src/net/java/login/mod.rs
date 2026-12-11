@@ -7,7 +7,7 @@ use pumpkin_protocol::{
             CConfigAddResourcePack, CConfigServerLinks, CFeatureFlags, CFinishConfig, CKnownPacks,
             CRegistryData, CUpdateTags,
         },
-        login::{CLoginSuccess, CSetCompression},
+        login::{CLoginPluginRequest, CLoginSuccess, CSetCompression},
     },
     java::server::login::{
         SEncryptionResponse, SLoginCookieResponse, SLoginPluginResponse, SLoginStart,
@@ -36,3 +36,6 @@ pub mod known_packs;
 pub mod login_acknowledged;
 pub mod login_start;
 pub mod plugin_response;
+
+/// The message id of the mod host's login query ([`crate::plugin::mods::ModHost::login_query`]).
+const MODS_QUERY_ID: i32 = 0x6d6f_6473;

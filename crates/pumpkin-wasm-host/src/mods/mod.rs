@@ -20,9 +20,10 @@ use crate::{
     scheduler::TaskScheduler,
     state::PluginHostState,
 };
-use pumpkin_core::plugin::mods::ModHost;
+use pumpkin_core::plugin::mods::{LoginQuery, ModHost};
 use pumpkin_core::plugin::{BoxFuture, Context, PluginFuture, PluginMetadata};
 use pumpkin_core::server::Server;
+use pumpkin_mod::proto::mods::{self as mods_proto, Hello};
 use pumpkin_mod::{ModError, ModsConfig, ModuleKind, PreparedMod, PreparedModule};
 use tracing::{error, info, warn};
 use wasmtime::component::Linker;
@@ -41,6 +42,8 @@ pub struct WasmModHost {
     config: ModsConfig,
     /// What `prepare` made, until `start` runs it.
     prepared: Mutex<Vec<PreparedMod>>,
+    /// The mods and ids a joining client must share, from `prepare`.
+    hello: Mutex<Hello>,
     /// Melon's plugin channels, with the modules' look providers.
     channels: Arc<Channels>,
     legacy_sync_reentry: LegacySyncReentry,
@@ -84,6 +87,7 @@ impl WasmModHost {
         Self {
             config,
             prepared: Mutex::new(Vec::new()),
+            hello: Mutex::default(),
             channels: Arc::default(),
             legacy_sync_reentry,
             task_scheduler: Arc::new(TaskScheduler::new()),
@@ -484,8 +488,33 @@ impl ModHost for WasmModHost {
                 Vec::new()
             }
         };
+        // `prepare_server` registered the mods' data; without mods, only ids added otherwise.
+        let hello = if mods.is_empty() {
+            Hello {
+                mods: Vec::new(),
+                fingerprint: pumpkin_mod::registry::fingerprint(),
+            }
+        } else {
+            Hello::local()
+        };
+        *self.hello.lock().unwrap_or_else(PoisonError::into_inner) = hello;
         *self.prepared.lock().unwrap_or_else(PoisonError::into_inner) = mods;
         Ok(())
+    }
+
+    fn login_query(&self) -> Option<LoginQuery> {
+        let hello = self.hello.lock().unwrap_or_else(PoisonError::into_inner);
+        hello.needs_check().then(|| LoginQuery {
+            channel: mods_proto::CHANNEL.to_owned(),
+            data: hello.encode(),
+        })
+    }
+
+    fn check_login(&self, answer: Option<&[u8]>) -> Result<(), String> {
+        mods_proto::check(
+            &self.hello.lock().unwrap_or_else(PoisonError::into_inner),
+            answer,
+        )
     }
 
     fn start<'a>(&'a self, server: &'a Arc<Server>) -> BoxFuture<'a, ()> {

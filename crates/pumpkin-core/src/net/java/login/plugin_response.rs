@@ -8,6 +8,21 @@ impl PendingConnection {
         plugin_response: SLoginPluginResponse,
     ) -> Option<PacketHandlerResult> {
         debug!("Handling plugin");
+        if plugin_response.message_id.0 == MODS_QUERY_ID
+            && let Some(profile) = self.mods_query.take()
+        {
+            let answer = plugin_response.data.as_deref();
+            let checked = server
+                .mod_host
+                .get()
+                .map_or(Ok(()), |host| host.check_login(answer));
+            if let Err(reason) = checked {
+                self.kick(TextComponent::text(reason)).await;
+                return Some(PacketHandlerResult::Stop);
+            }
+            self.mods_checked = true;
+            return self.finish_login(server, &profile).await;
+        }
         let proxy_config = &server.advanced_config.networking.proxy;
         // The request side is gated on this too, so forwarding must not stay
         // reachable through an unsolicited response while proxy mode is off.
