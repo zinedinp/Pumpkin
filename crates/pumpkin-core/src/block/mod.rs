@@ -522,23 +522,25 @@ pub fn collect_loot(
     let Some(key) = block.loot_table else {
         return Vec::new();
     };
-    let items = if let Some(loot_table) = world.get_loot_table(key) {
-        // TODO: vanilla rolls from the loot table's `random_sequence`, which is seeded per world.
-        let seed: i64 = rand::random();
-        let params = LootContextParameters {
-            world: Some(world),
-            tool: Some(
-                params
-                    .tool
-                    .clone()
-                    .unwrap_or_else(|| ItemStack::EMPTY.clone()),
-            ),
-            ..params.clone()
-        };
-        crate::world::loot::generate_loot_from_handle(&loot_table, seed, &params)
-    } else {
-        extra_block_drop(block)
-    };
+    let items = world.get_loot_table(key).map_or_else(
+        || extra_block_drop(block),
+        |loot_table| {
+            // TODO: vanilla rolls from the loot table's `random_sequence`, which is seeded per
+            // world.
+            let seed: i64 = rand::random();
+            let params = LootContextParameters {
+                world: Some(world),
+                tool: Some(
+                    params
+                        .tool
+                        .clone()
+                        .unwrap_or_else(|| ItemStack::EMPTY.clone()),
+                ),
+                ..params.clone()
+            };
+            crate::world::loot::generate_loot_from_handle(&loot_table, seed, &params)
+        },
+    );
     if items.is_empty() {
         return items;
     }
@@ -716,6 +718,9 @@ mod tests {
         let drops = extra_block_drop(block);
         assert_eq!(drops.len(), 1);
         assert_eq!(drops[0].item.id, block.item_id);
-        assert!(extra_block_drop(&Block::STONE).is_empty(), "vanilla blocks have tables");
+        assert!(
+            extra_block_drop(&Block::STONE).is_empty(),
+            "vanilla blocks have tables"
+        );
     }
 }
