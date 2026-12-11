@@ -1239,7 +1239,11 @@ impl BlockPalette {
             Self::Heterogeneous(data) => match &data.storage {
                 PaletteStorage::Packed(_) => data.palette.iter().copied().for_each(add),
                 PaletteStorage::Dense(cube) => {
-                    cube.as_flattened().as_flattened().iter().copied().for_each(add);
+                    cube.as_flattened()
+                        .as_flattened()
+                        .iter()
+                        .copied()
+                        .for_each(add);
                 }
             },
         }
@@ -1546,7 +1550,8 @@ mod tests {
         encoded.put_u16(air.as_u16());
         encoded.put_u16(BlockPalette::VOLUME as u16);
         encoded.resize(encoded.len() + BlockPalette::VOLUME, 0);
-        let palette = BlockPalette::read_pump_binary(&mut encoded.as_slice(), BlockStateId::new_or_air)?;
+        let palette =
+            BlockPalette::read_pump_binary(&mut encoded.as_slice(), BlockStateId::new_or_air)?;
         assert!(palette.iter().all(|value| value == plate));
         assert!(palette.contains_matching(|value| value == plate));
         assert!(!palette.contains_matching(|value| value == air));
@@ -1719,7 +1724,8 @@ mod tests {
 
         let mut bytes = Vec::new();
         palette.write_pump_binary(&mut bytes);
-        let read = BlockPalette::read_pump_binary(&mut bytes.as_slice(), BlockStateId::new_or_air).unwrap();
+        let read = BlockPalette::read_pump_binary(&mut bytes.as_slice(), BlockStateId::new_or_air)
+            .unwrap();
         assert_eq!(read.get(1, 2, 3), id);
 
         let disk = BlockPalette::from_disk_nbt(palette.to_disk_nbt());

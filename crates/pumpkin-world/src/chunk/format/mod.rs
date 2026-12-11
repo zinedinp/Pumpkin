@@ -8,7 +8,7 @@ use std::{
 };
 
 use bytes::{Buf, BufMut, Bytes};
-use pumpkin_data::{Block, BlockId, BlockStateId, chunk::ChunkStatus, fluid::Fluid};
+use pumpkin_data::{Block, BlockStateId, chunk::ChunkStatus, fluid::Fluid};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::resource_location::{FromResourceLocation, ResourceLocation, ToResourceLocation};
 use rustc_hash::FxHashMap;
@@ -31,6 +31,7 @@ use super::{
     palette::{BiomePalette, BlockPalette},
 };
 pub mod anvil;
+mod extra_ids;
 pub mod linear;
 pub mod pump;
 mod zstd;
@@ -916,6 +917,7 @@ impl ChunkData {
             .filter(|a| a.len() == ChunkHeightmaps::LONGS);
         let has_custom = !custom_data.is_empty();
         let has_preserved = !preserved_tags.is_empty();
+        let extra_ids = extra_ids::table(&block_lock);
 
         let mut flags = u8::from(is_light_correct);
         if ws.is_some() {
@@ -933,6 +935,9 @@ impl ChunkData {
         // Unmodeled Anvil root tags, so Anvil -> Pump -> Anvil keeps them.
         if has_preserved {
             flags |= 1 << 5;
+        }
+        if extra_ids.is_some() {
+            flags |= extra_ids::FLAG;
         }
 
         let status_u8 = match self.status {
@@ -963,6 +968,10 @@ impl ChunkData {
             for &val in hm {
                 out.put_i64(val);
             }
+        }
+
+        if let Some(table) = extra_ids {
+            out.extend_from_slice(&table);
         }
 
         out.put_u16(self.section.count as u16);
@@ -1114,6 +1123,12 @@ impl ChunkData {
             motion_blocking_no_leaves: read_heightmap(&mut buf, (flags & (1 << 3)) != 0)?,
         };
 
+        let remap = if flags & extra_ids::FLAG != 0 {
+            extra_ids::Remap::read(&mut buf)?
+        } else {
+            extra_ids::Remap::default()
+        };
+
         if buf.remaining() < 2 {
             return Err(ChunkParsingError::ErrorDeserializingChunk(
                 "Unexpected EOF reading section count".into(),
@@ -1132,7 +1147,9 @@ impl ChunkData {
         let mut sky_lights = Vec::with_capacity(section_count);
 
         for _ in 0..section_count {
-            block_palettes.push(BlockPalette::read_pump_binary(&mut buf)?);
+            block_palettes.push(BlockPalette::read_pump_binary(&mut buf, |raw| {
+                remap.state(raw)
+            })?);
             biome_palettes.push(BiomePalette::read_pump_binary(&mut buf)?);
 
             if !buf.has_remaining() {
@@ -1196,7 +1213,7 @@ impl ChunkData {
             let priority = i32::from(buf.get_i8());
             let raw_id = buf.get_u16();
             if let Ok(priority) = TickPriority::try_from(priority)
-                && let Some(block_id) = BlockId::new(raw_id)
+                && let Some(block_id) = remap.block(raw_id)
             {
                 block_ticks.push(ScheduledTick {
                     delay,
