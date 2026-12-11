@@ -1,7 +1,7 @@
 //! The mod host's test module. It counts its ticks and answers look requests with the count and
 //! the config value `greeting`. `init` fails when the config value `fail_init` is true. With the
 //! feature `plugin` it also registers a chat handler in `on-load`, and `init` fails unless
-//! `on-load` ran first.
+//! `on-load` ran first. `tick` never returns when the config value `hang_tick` is true.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -26,6 +26,10 @@ impl pumpkin_mod_server::Module for Counter {
     }
 
     fn tick(&mut self, _tick: u64) {
+        if matches!(config::get("hang_tick"), Some(Value::Boolean(true))) {
+            #[allow(clippy::empty_loop)]
+            loop {}
+        }
         TICKS.fetch_add(1, Ordering::SeqCst);
     }
 }

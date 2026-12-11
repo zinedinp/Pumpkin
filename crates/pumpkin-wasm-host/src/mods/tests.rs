@@ -6,6 +6,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use super::channels::look::Target;
@@ -209,6 +210,35 @@ async fn failed_init_leaves_the_module_off() {
     assert!(host.running().is_empty(), "the module is off");
     assert_eq!(look_line(&host, id).await, None);
     host.tick(&server);
+    host.stop(&server).await;
+    server.stop();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hanging_wasm_tick_runs_out_of_time() {
+    let Some(path) = fixture(ModuleKind::Wasm, false) else {
+        return;
+    };
+    let dir = tempfile::tempdir().expect("tempdir");
+    let server = test_server(dir.path()).await;
+    let id = "counter-hangs";
+    let config = [("hang_tick".to_owned(), Value::Bool(true))];
+    pumpkin_mod::live::publish(id, config.into_iter().collect());
+
+    let host = test_host(dir.path());
+    host.start_all(&server, &[counter_mod(id, ModuleKind::Wasm, path)])
+        .await;
+    let running = host.running();
+    assert_eq!(running.len(), 1, "init went through");
+    host.tick(&server);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !running[0].off.load(Ordering::SeqCst) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the hanging tick was not interrupted"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     host.stop(&server).await;
     server.stop();
 }
