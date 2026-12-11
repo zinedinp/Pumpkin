@@ -358,6 +358,11 @@ fn plugin_api_version(wasm_bytes: &[u8]) -> Result<String, PluginInitError> {
 
 /// Builds the engine with component concurrency enabled.
 pub fn new_engine(cache_dir: &Path) -> Result<Engine, PluginInitError> {
+    Engine::new(&engine_config(cache_dir)?).map_err(PluginInitError::EngineCreationFailed)
+}
+
+/// The configuration [`new_engine`] uses, for a host that adds to it.
+pub fn engine_config(cache_dir: &Path) -> Result<wasmtime::Config, PluginInitError> {
     let mut config = wasmtime::Config::new();
     config.wasm_component_model(true);
     config.wasm_component_model_async(true);
@@ -372,8 +377,7 @@ pub fn new_engine(cache_dir: &Path) -> Result<Engine, PluginInitError> {
     config.wasm_gc(true);
     config.wasm_exceptions(true);
     config.wasm_function_references(true);
-
-    Engine::new(&config).map_err(PluginInitError::EngineCreationFailed)
+    Ok(config)
 }
 
 fn setup_linker(engine: &Engine) -> wasmtime::Result<Linker<PluginHostState>> {

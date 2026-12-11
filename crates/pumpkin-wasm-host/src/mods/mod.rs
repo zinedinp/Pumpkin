@@ -262,6 +262,7 @@ impl WasmModHost {
 
         let mut store = Store::new(&setup.engine, state);
         store.limiter(|state| &mut state.limits);
+        store.set_epoch_deadline(mod_module::LONG_DEADLINE);
         let exports =
             instantiate_component(prepared, &mut store, &self.legacy_sync_reentry).await?;
         let metadata = match &exports.plugin {
@@ -392,7 +393,10 @@ impl Setup {
     fn new(mods_dir: &Path) -> wasmtime::Result<Self> {
         let cache_dir = mods_dir.join(".cache").join("components");
         std::fs::create_dir_all(&cache_dir)?;
-        let engine = runtime::new_engine(&cache_dir)?;
+        let mut config = runtime::engine_config(&cache_dir)?;
+        config.epoch_interruption(true);
+        let engine = Engine::new(&config)?;
+        spawn_epoch_ticker(&engine)?;
         let mut linker = Linker::new(&engine);
         wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
         wasmtime_wasi_http::p2::add_only_http_to_linker_async(&mut linker)?;
@@ -410,6 +414,22 @@ impl Setup {
             plugin_linker,
         })
     }
+}
+
+/// Advances `engine`'s epoch every [`mod_module::EPOCH`] while a module or store still holds
+/// the engine.
+fn spawn_epoch_ticker(engine: &Engine) -> std::io::Result<()> {
+    let engine = engine.weak();
+    std::thread::Builder::new()
+        .name("mod-epoch".to_owned())
+        .spawn(move || {
+            while let Some(engine) = engine.upgrade() {
+                engine.increment_epoch();
+                drop(engine);
+                std::thread::sleep(mod_module::EPOCH);
+            }
+        })
+        .map(drop)
 }
 
 /// Ends a module: `shutdown` (when `started`: its `init` went through), then the plugin's

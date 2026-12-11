@@ -5,6 +5,7 @@
 //! with the plugin API runs on the concurrent bridge, as Pumpkin runs native plugins.
 
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use crate::mods::channels::look::Gathered;
 use crate::{concurrent_store::LegacySyncReentry, plugin::WasmPlugin, state::PluginHostState};
@@ -22,6 +23,15 @@ pub const MODULE_WORLD: &str = "mod-server:module@0.3.0/module";
 pub const LOOK_WORLD: &str = "mod-server:module@0.3.0/look-provider";
 /// The plugin world a module that uses the plugin API exports too.
 pub const PLUGIN_WORLD: &str = "pumpkin:plugin@0.2.0/plugin";
+
+/// How often the mod engine's epoch advances. A Wasm module running past its deadline traps,
+/// and the host turns it off; native modules cannot be interrupted.
+pub const EPOCH: Duration = Duration::from_millis(100);
+/// Epochs that loading, `init` and `shutdown` may run: 10 s, as on the client.
+pub const LONG_DEADLINE: u64 = 100;
+/// Epochs that `tick` and `gather` may run: 2 s, as on the client. Each `tick` renews it, so
+/// it also bounds a plugin event handler of the module.
+pub const DEADLINE: u64 = 20;
 
 type Lifecycle = module::exports::mod_server::module::lifecycle::Guest;
 type LifecycleIndices = module::exports::mod_server::module::lifecycle::GuestIndices;
@@ -157,6 +167,18 @@ impl ConcurrentExports {
     }
 }
 
+/// Sets the store's epoch deadline `epochs` ahead of now, before a call into it.
+async fn arm(plugin: &WasmPlugin, epochs: u64) -> wasmtime::Result<()> {
+    plugin
+        .store
+        .handle()
+        .run_with_accessor(move |accessor| {
+            accessor.with(|mut access| access.as_context_mut().set_epoch_deadline(epochs));
+            Box::pin(async { Ok(()) })
+        })
+        .await
+}
+
 /// A loaded server module.
 pub enum ServerModule {
     /// A component, on its store's executor.
@@ -203,6 +225,7 @@ impl ServerModule {
             Self::Wasm {
                 plugin, lifecycle, ..
             } => {
+                arm(plugin, LONG_DEADLINE).await?;
                 let func = lifecycle.func_init();
                 plugin
                     .store
@@ -228,6 +251,7 @@ impl ServerModule {
             Self::Wasm {
                 plugin, lifecycle, ..
             } => {
+                arm(plugin, DEADLINE).await?;
                 let func = lifecycle.func_tick();
                 plugin
                     .store
@@ -253,6 +277,7 @@ impl ServerModule {
             Self::Wasm {
                 plugin, lifecycle, ..
             } => {
+                arm(plugin, LONG_DEADLINE).await?;
                 let func = lifecycle.func_shutdown();
                 plugin
                     .store
@@ -285,6 +310,7 @@ impl ServerModule {
                 look: Some(look),
                 ..
             } => {
+                arm(plugin, DEADLINE).await?;
                 let func = look.func_gather();
                 plugin
                     .store
