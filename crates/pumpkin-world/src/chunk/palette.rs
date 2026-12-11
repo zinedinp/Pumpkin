@@ -1226,7 +1226,31 @@ impl BlockPalette {
         }
     }
 
-    pub(crate) fn read_pump_binary(buf: &mut &[u8]) -> Result<Self, super::ChunkParsingError> {
+    /// The distinct ids at or above `from` (the extra ids), added to `out`.
+    pub(crate) fn ids_from(&self, from: u16, out: &mut Vec<u16>) {
+        let mut add = |id: BlockStateId| {
+            let id = id.as_u16();
+            if id >= from && !out.contains(&id) {
+                out.push(id);
+            }
+        };
+        match self {
+            Self::Homogeneous(id) => add(*id),
+            Self::Heterogeneous(data) => match &data.storage {
+                PaletteStorage::Packed(_) => data.palette.iter().copied().for_each(add),
+                PaletteStorage::Dense(cube) => {
+                    cube.as_flattened().as_flattened().iter().copied().for_each(add);
+                }
+            },
+        }
+    }
+
+    /// Reads what [`Self::write_pump_binary`] wrote, each raw id through `id` (which also
+    /// moves the extra ids to the running registry's).
+    pub(crate) fn read_pump_binary(
+        buf: &mut &[u8],
+        id: impl Fn(u16) -> BlockStateId,
+    ) -> Result<Self, super::ChunkParsingError> {
         use bytes::Buf;
 
         if !buf.has_remaining() {
@@ -1241,7 +1265,7 @@ impl BlockPalette {
                         "Unexpected EOF reading homogeneous block palette".into(),
                     ));
                 }
-                Ok(Self::Homogeneous(BlockStateId::new_or_air(buf.get_u16())))
+                Ok(Self::Homogeneous(id(buf.get_u16())))
             }
             1 => {
                 if buf.remaining() < 2 {
@@ -1257,12 +1281,20 @@ impl BlockPalette {
                         "Invalid indexed block palette length".into(),
                     ));
                 }
+                // Two raw ids can read as one (a missing mod's states turn to air): each id
+                // keeps one palette entry, `merged` points the file's indices at it.
                 let mut palette = Vec::with_capacity(palette_len);
-                for _ in 0..palette_len {
-                    palette.push(BlockStateId::new_or_air(buf.get_u16()));
+                let mut merged = [0u8; 256];
+                for slot in merged.iter_mut().take(palette_len) {
+                    let state = id(buf.get_u16());
                     buf.advance(2);
+                    let at = palette.iter().position(|&p| p == state).unwrap_or_else(|| {
+                        palette.push(state);
+                        palette.len() - 1
+                    });
+                    *slot = at as u8;
                 }
-                if palette_len == 1 {
+                if palette.len() == 1 {
                     buf.advance(Self::VOLUME);
                     return Ok(Self::Homogeneous(palette[0]));
                 }
@@ -1271,17 +1303,19 @@ impl BlockPalette {
                 flat.copy_from_slice(&buf[..Self::VOLUME]);
                 buf.advance(Self::VOLUME);
 
-                let mut counts = vec![0; palette_len];
+                let mut counts = vec![0; palette.len()];
                 for idx in flat.iter_mut() {
-                    if *idx as usize >= palette_len {
-                        *idx = 0;
-                    }
+                    *idx = if (*idx as usize) < palette_len {
+                        merged[*idx as usize]
+                    } else {
+                        0
+                    };
                     counts[*idx as usize] += 1;
                 }
                 Ok(Self::Heterogeneous(Box::new(HeterogeneousPaletteData {
                     storage: PaletteStorage::Packed(PackedIndices::from_indices(
                         flat,
-                        PackedIndices::bits_for(palette_len),
+                        PackedIndices::bits_for(palette.len()),
                     )),
                     palette,
                     counts,
@@ -1296,7 +1330,7 @@ impl BlockPalette {
                 let mut cube =
                     Box::new([[[BlockStateId::AIR; Self::SIZE]; Self::SIZE]; Self::SIZE]);
                 for slot in cube.as_flattened_mut().as_flattened_mut() {
-                    *slot = BlockStateId::new_or_air(buf.get_u16());
+                    *slot = id(buf.get_u16());
                 }
                 Ok(Self::from_cube(cube))
             }
@@ -1512,7 +1546,7 @@ mod tests {
         encoded.put_u16(air.as_u16());
         encoded.put_u16(BlockPalette::VOLUME as u16);
         encoded.resize(encoded.len() + BlockPalette::VOLUME, 0);
-        let palette = BlockPalette::read_pump_binary(&mut encoded.as_slice())?;
+        let palette = BlockPalette::read_pump_binary(&mut encoded.as_slice(), BlockStateId::new_or_air)?;
         assert!(palette.iter().all(|value| value == plate));
         assert!(palette.contains_matching(|value| value == plate));
         assert!(!palette.contains_matching(|value| value == air));
@@ -1685,7 +1719,7 @@ mod tests {
 
         let mut bytes = Vec::new();
         palette.write_pump_binary(&mut bytes);
-        let read = BlockPalette::read_pump_binary(&mut bytes.as_slice()).unwrap();
+        let read = BlockPalette::read_pump_binary(&mut bytes.as_slice(), BlockStateId::new_or_air).unwrap();
         assert_eq!(read.get(1, 2, 3), id);
 
         let disk = BlockPalette::from_disk_nbt(palette.to_disk_nbt());

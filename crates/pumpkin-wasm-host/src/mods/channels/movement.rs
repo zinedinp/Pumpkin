@@ -47,12 +47,12 @@ pub(super) fn on_payload(
     }
 }
 
-/// `Start`: an allowed state off cooldown gets its grace and is shown.
-// TODO(mods): an unknown or cooling-down start is dropped silently; the client keeps moving and
-// only the move checks answer. A `Denied` reply would let it stop the state.
+/// `Start`: an allowed state off cooldown gets its grace and is shown; any other gets `Denied`.
 fn start(channels: &Channels, server: &Server, player: &Player, id: &str) {
+    let deny = || send(player, &MovementPayload::Denied { id: id.to_owned() });
     let Some(spec) = movement::movement(id) else {
         debug!("{} started unknown movement {id}", player.gameprofile.name);
+        deny();
         return;
     };
     let tick = server.tick_count.load(Ordering::Relaxed);
@@ -66,6 +66,7 @@ fn start(channels: &Channels, server: &Server, player: &Player, id: &str) {
         true
     });
     if !ready {
+        deny();
         return;
     }
     grant(player, &spec, tick);
