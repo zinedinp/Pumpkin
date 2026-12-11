@@ -2,12 +2,13 @@ use crate::block::{
     BlockBehaviour, BlockMetadata, GetStateForNeighborUpdateArgs, OnScheduledTickArgs, PlacedArgs,
     blocks::coral::{is_dead_coral, scan_for_water, try_schedule_die_tick},
 };
+use pumpkin_data::tag::TagMembers;
 use pumpkin_data::{Block, BlockId, BlockStateId, tag};
 use pumpkin_world::world::BlockFlags;
 pub struct CoralBlock;
 impl BlockMetadata for CoralBlock {
     fn ids() -> Box<[BlockId]> {
-        let alive_plants = tag::Block::MINECRAFT_CORAL_BLOCKS.1;
+        let alive_plants = tag::Block::MINECRAFT_CORAL_BLOCKS.members();
         let mut plants = Vec::new();
         for alive_plant_id in alive_plants {
             let block_id = BlockId::new_or_air(*alive_plant_id);

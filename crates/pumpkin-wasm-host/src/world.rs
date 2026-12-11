@@ -623,13 +623,10 @@ impl pumpkin::plugin::world::Host for PluginHostState {
             return Ok(Vec::new());
         };
         let block_id = block.id.as_u16();
-        Ok(
-            pumpkin_data::tag::get_latest_map(pumpkin_data::tag::RegistryKey::Block)
-                .entries()
-                .filter(|(_, tag)| tag.1.contains(&block_id))
-                .map(|(name, _)| (*name).to_string())
-                .collect(),
-        )
+        Ok(pumpkin_data::extra::tags::of(
+            pumpkin_data::tag::RegistryKey::Block,
+            block_id,
+        ))
     }
 
     fn is_entity_type_in_tag(
@@ -662,13 +659,10 @@ impl pumpkin::plugin::world::Host for PluginHostState {
             return Ok(Vec::new());
         };
         let entity_id = entity_type.id;
-        Ok(
-            pumpkin_data::tag::get_latest_map(pumpkin_data::tag::RegistryKey::EntityType)
-                .entries()
-                .filter(|(_, tag)| tag.1.contains(&entity_id))
-                .map(|(tag_name, _)| (*tag_name).to_string())
-                .collect(),
-        )
+        Ok(pumpkin_data::extra::tags::of(
+            pumpkin_data::tag::RegistryKey::EntityType,
+            entity_id,
+        ))
     }
 }
 impl pumpkin::plugin::particles::Host for PluginHostState {}

@@ -7,6 +7,7 @@ use pumpkin_data::data_component_impl::BlockTransformerImpl;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::SoundCategory;
+use pumpkin_data::tag::TagMembers;
 use pumpkin_data::{Block, tag};
 use pumpkin_util::GameMode;
 use pumpkin_util::math::position::BlockPos;
@@ -17,7 +18,7 @@ pub struct ShovelItem;
 
 impl ItemMetadata for ShovelItem {
     fn ids() -> Box<[u16]> {
-        tag::Item::MINECRAFT_SHOVELS.1.into()
+        tag::Item::MINECRAFT_SHOVELS.members().into()
     }
 }
 

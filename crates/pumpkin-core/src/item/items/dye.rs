@@ -1,3 +1,4 @@
+use pumpkin_data::tag::TagMembers;
 use std::sync::Arc;
 
 use crate::block::entities::{BlockEntity, sign::Text};
@@ -17,7 +18,7 @@ pub struct DyeItem;
 
 impl ItemMetadata for DyeItem {
     fn ids() -> Box<[u16]> {
-        tag::Item::C_DYES.1.into()
+        tag::Item::C_DYES.members().into()
     }
 }
 

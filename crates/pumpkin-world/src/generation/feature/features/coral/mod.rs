@@ -1,4 +1,5 @@
 use crate::{generation::proto_chunk::GenerationCache, world::WorldPortalExt};
+use pumpkin_data::tag::TagMembers;
 use pumpkin_data::{
     Block, BlockDirection, BlockId, BlockState,
     block_properties::{LadderLikeProperties, SeaPickleLikeProperties},
@@ -94,7 +95,7 @@ impl CoralFeature {
         tag: tag::Tag,
         random: &mut RandomGenerator,
     ) -> &'static Block {
-        let values = tag.1;
+        let values = tag.members();
         let value = values[random.next_bounded_i32(values.len() as i32) as usize];
         let id = BlockId::new(value).unwrap_or(BlockId::AIR);
         id.to_block()

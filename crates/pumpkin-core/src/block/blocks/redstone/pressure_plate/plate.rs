@@ -1,4 +1,5 @@
 use pumpkin_data::sound::Sound;
+use pumpkin_data::tag::TagMembers;
 use pumpkin_data::tag::Taggable;
 use pumpkin_data::{
     Block, BlockDirection, BlockId, BlockState, BlockStateId,
@@ -26,8 +27,8 @@ type PressurePlateProps = pumpkin_data::block_properties::StonePressurePlateLike
 impl BlockMetadata for PressurePlateBlock {
     fn ids() -> Box<[BlockId]> {
         let mut combined = Vec::new();
-        combined.extend_from_slice(tag::Block::MINECRAFT_WOODEN_PRESSURE_PLATES.1);
-        combined.extend_from_slice(tag::Block::MINECRAFT_STONE_PRESSURE_PLATES.1);
+        combined.extend_from_slice(tag::Block::MINECRAFT_WOODEN_PRESSURE_PLATES.members());
+        combined.extend_from_slice(tag::Block::MINECRAFT_STONE_PRESSURE_PLATES.members());
         combined.iter().map(|v| BlockId::new_or_air(*v)).collect()
     }
 }

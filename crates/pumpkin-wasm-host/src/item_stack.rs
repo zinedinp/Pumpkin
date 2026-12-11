@@ -98,13 +98,10 @@ impl ItemStackInterfaceHost for PluginHostState {
             return Ok(Vec::new());
         };
         let item_id = item.id;
-        Ok(
-            pumpkin_data::tag::get_latest_map(pumpkin_data::tag::RegistryKey::Item)
-                .entries()
-                .filter(|(_, tag)| tag.1.contains(&item_id))
-                .map(|(name, _)| (*name).to_string())
-                .collect(),
-        )
+        Ok(pumpkin_data::extra::tags::of(
+            pumpkin_data::tag::RegistryKey::Item,
+            item_id,
+        ))
     }
 }
 
@@ -299,13 +296,10 @@ impl HostItemStackWithStore<PluginHostState> for HasSelf<PluginHostState> {
         let stack = accessor.get_res(&res)?;
         let stack = stack.lock().await;
         let item_id = stack.item.id;
-        Ok(
-            pumpkin_data::tag::get_latest_map(pumpkin_data::tag::RegistryKey::Item)
-                .entries()
-                .filter(|(_, tag)| tag.1.contains(&item_id))
-                .map(|(name, _)| (*name).to_string())
-                .collect(),
-        )
+        Ok(pumpkin_data::extra::tags::of(
+            pumpkin_data::tag::RegistryKey::Item,
+            item_id,
+        ))
     }
 
     async fn is_correct_for_drops(

@@ -1,3 +1,4 @@
+use pumpkin_data::tag::TagMembers;
 use std::borrow::Cow;
 use std::sync::{
     Arc,
@@ -123,9 +124,9 @@ impl GoatEntity {
     pub fn create_horn(&self) -> ItemStack {
         let mut stack = ItemStack::new(1, &Item::GOAT_HORN);
         let instrument_ids = if self.is_screaming() {
-            tag::Instrument::MINECRAFT_SCREAMING_GOAT_HORNS.1
+            tag::Instrument::MINECRAFT_SCREAMING_GOAT_HORNS.members()
         } else {
-            tag::Instrument::MINECRAFT_REGULAR_GOAT_HORNS.1
+            tag::Instrument::MINECRAFT_REGULAR_GOAT_HORNS.members()
         };
         if instrument_ids.is_empty() {
             return stack;

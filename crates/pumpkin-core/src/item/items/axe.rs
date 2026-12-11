@@ -9,6 +9,7 @@ use pumpkin_data::data_component_impl::BlockTransformerImpl;
 use pumpkin_data::game_event::GameEvent;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::SoundCategory;
+use pumpkin_data::tag::TagMembers;
 use pumpkin_data::tag::Taggable;
 use pumpkin_data::{Block, BlockDirection, tag};
 use pumpkin_util::GameMode;
@@ -20,7 +21,7 @@ pub struct AxeItem;
 
 impl ItemMetadata for AxeItem {
     fn ids() -> Box<[u16]> {
-        tag::Item::MINECRAFT_AXES.1.into()
+        tag::Item::MINECRAFT_AXES.members().into()
     }
 }
 

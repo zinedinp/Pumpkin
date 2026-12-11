@@ -367,6 +367,9 @@ pub(crate) fn build() -> TokenStream {
     let mut latest_match_arms = Vec::new();
     let mut all_version_code = Vec::new();
     let mut version_fn_match_arms = Vec::new();
+    // Each generated tag's index, over every registry: what `extra::tags`
+    // binds a tag's members by.
+    let mut tag_index: u16 = 0;
 
     for (ver_folder, ver_ident_str) in versions {
         let datapack_data_dir = std::path::Path::new("../../assets/datapack/data");
@@ -422,13 +425,16 @@ pub(crate) fn build() -> TokenStream {
                 );
 
                 if is_latest {
+                    let index = tag_index;
+                    tag_index += 1;
                     tag_entries.push(quote! {
-                        pub const #tag_const_name: Tag = (&[#(#values),*], &[#(#ids),*], #tag_name);
+                        pub const #tag_const_name: Tag = (&[#(#values),*], &[#(#ids),*], #tag_name, #index);
                     });
                     tag_map_entries.push(quote! { #tag_name => &#key_pascal::#tag_const_name });
                 } else {
-                    tag_map_entries
-                        .push(quote! { #tag_name => &(&[#(#values),*], &[#(#ids),*], #tag_name) });
+                    tag_map_entries.push(
+                        quote! { #tag_name => &(&[#(#values),*], &[#(#ids),*], #tag_name, u16::MAX) },
+                    );
                 }
             }
 
@@ -491,9 +497,16 @@ pub(crate) fn build() -> TokenStream {
     quote! {
         use pumpkin_util::version::JavaMinecraftVersion;
 
-        /// A tag: its members' names, their ids and its own name (`minecraft:mineable/pickaxe`).
-        /// The lookups below also find what mods added to it ([`crate::extra::tags`]).
-        pub type Tag = (&'static [&'static str], &'static [u16], &'static str);
+        /// A tag: its members' names, their ids, its own name (`minecraft:mineable/pickaxe`)
+        /// and its index among the generated tags. Names and ids are vanilla's;
+        /// [`TagMembers`] and the lookups below give the members as bound, with
+        /// what mods added and removed ([`crate::extra::tags`]).
+        pub type Tag = (&'static [&'static str], &'static [u16], &'static str, u16);
+
+        /// How many tags are generated; their indices are below.
+        pub const GENERATED_TAG_COUNT: u16 = #tag_index;
+
+        pub use crate::extra::tags::TagMembers;
 
         #registry_key_enum
 
@@ -513,9 +526,11 @@ pub(crate) fn build() -> TokenStream {
             get_latest_map(tag_category).get(tag).map(|t| t.0)
         }
 
+        /// The members of `tag` as bound: vanilla's with what mods added and
+        /// removed, or a tag only mods make.
         #[must_use]
         pub fn get_tag_ids(tag_category: RegistryKey, tag: &str) -> Option<&'static [u16]> {
-            get_latest_map(tag_category).get(tag).map(|t| t.1)
+            crate::extra::tags::ids(tag_category, tag)
         }
 
         #[must_use]
@@ -532,37 +547,17 @@ pub(crate) fn build() -> TokenStream {
             fn registry_key(&self) -> &str;
             fn registry_id(&self) -> u16;
 
-            /// Whether it is in `tag`, vanilla's members or a mod's; none when neither has the tag.
+            /// Whether it is in `tag` as bound; none when there is no such tag.
             #[must_use]
             fn is_tagged_with(&self, tag: &str) -> Option<bool> {
-                let tag = tag.strip_prefix('#').unwrap_or(tag);
-                let id = self.registry_id();
-                let items = get_tag_ids(Self::tag_key(), tag).or_else(|| {
-                    if !tag.contains(':') {
-                        let mut full = String::with_capacity(10 + tag.len());
-                        full.push_str("minecraft:");
-                        full.push_str(tag);
-                        get_tag_ids(Self::tag_key(), &full)
-                    } else if let Some(stripped) = tag.strip_prefix("minecraft:") {
-                        get_tag_ids(Self::tag_key(), stripped)
-                    } else {
-                        None
-                    }
-                });
-                match items {
-                    Some(items) => Some(
-                        items.contains(&id) || crate::extra::tags::contains(Self::tag_key(), tag, id),
-                    ),
-                    None => crate::extra::tags::members(Self::tag_key(), tag)
-                        .map(|items| items.contains(&id)),
-                }
+                crate::extra::tags::holds(Self::tag_key(), tag, self.registry_id())
             }
 
-            /// Whether it is in `tag`, vanilla's members or a mod's.
+            /// Whether it is in `tag` as bound (vanilla's members with what mods
+            /// added and removed).
             #[must_use]
             fn has_tag(&self, tag: &'static Tag) -> bool {
-                let id = self.registry_id();
-                tag.1.contains(&id) || crate::extra::tags::contains(Self::tag_key(), tag.2, id)
+                tag.holds(self.registry_id())
             }
 
             #[must_use]

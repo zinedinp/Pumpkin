@@ -480,11 +480,12 @@ impl BlockId {
         self.0
     }
 
-    /// Whether the block is in `tag`, vanilla's members or a mod's.
+    /// Whether the block is in `tag` as bound (vanilla's members with what
+    /// mods added and removed).
     #[inline]
     #[must_use]
     pub fn has_tag(self, tag: Tag) -> bool {
-        tag.1.contains(&self.0) || crate::extra::tags::contains(RegistryKey::Block, tag.2, self.0)
+        crate::tag::TagMembers::holds(&tag, self.0)
     }
 }
 
