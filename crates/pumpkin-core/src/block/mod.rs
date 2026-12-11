@@ -503,6 +503,15 @@ pub struct BlockEvent {
     pub data: u8,
 }
 
+/// What an added block ([`pumpkin_data::extra`]) without its loot table drops: itself, as most
+/// vanilla blocks' tables say. Nothing for a vanilla block.
+fn extra_block_drop(block: &Block) -> Vec<ItemStack> {
+    pumpkin_data::extra::block(block.id.as_u16())
+        .and_then(|_| pumpkin_data::extra::item(block.item_id))
+        .map(|item| vec![ItemStack::new(1, item)])
+        .unwrap_or_default()
+}
+
 /// Rolls the block's loot table and fires `BlockDropItemEvent`, without spawning anything.
 pub fn collect_loot(
     world: &Arc<World>,
@@ -510,22 +519,26 @@ pub fn collect_loot(
     pos: &BlockPos,
     params: &LootContextParameters,
 ) -> Vec<ItemStack> {
-    let Some(loot_table) = block.loot_table.and_then(|key| world.get_loot_table(key)) else {
+    let Some(key) = block.loot_table else {
         return Vec::new();
     };
-    // TODO: vanilla rolls from the loot table's `random_sequence`, which is seeded per world.
-    let seed: i64 = rand::random();
-    let params = LootContextParameters {
-        world: Some(world),
-        tool: Some(
-            params
-                .tool
-                .clone()
-                .unwrap_or_else(|| ItemStack::EMPTY.clone()),
-        ),
-        ..params.clone()
+    let items = if let Some(loot_table) = world.get_loot_table(key) {
+        // TODO: vanilla rolls from the loot table's `random_sequence`, which is seeded per world.
+        let seed: i64 = rand::random();
+        let params = LootContextParameters {
+            world: Some(world),
+            tool: Some(
+                params
+                    .tool
+                    .clone()
+                    .unwrap_or_else(|| ItemStack::EMPTY.clone()),
+            ),
+            ..params.clone()
+        };
+        crate::world::loot::generate_loot_from_handle(&loot_table, seed, &params)
+    } else {
+        extra_block_drop(block)
     };
-    let items = crate::world::loot::generate_loot_from_handle(&loot_table, seed, &params);
     if items.is_empty() {
         return items;
     }
@@ -691,4 +704,18 @@ pub fn calculate_comparator_output(inventory: &dyn pumpkin_inventory::Inventory)
     let percentage = fill_sum / (size as f32);
     let output = 1.0 + percentage * 14.0;
     output.floor() as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_added_block_without_its_loot_table_drops_itself() {
+        let block = pumpkin_data::extra::add_copy("drop_test:self", &Block::STONE).expect("room");
+        let drops = extra_block_drop(block);
+        assert_eq!(drops.len(), 1);
+        assert_eq!(drops[0].item.id, block.item_id);
+        assert!(extra_block_drop(&Block::STONE).is_empty(), "vanilla blocks have tables");
+    }
 }
