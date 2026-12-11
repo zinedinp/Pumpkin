@@ -17,9 +17,10 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// How many extra blocks fit.
-pub const BLOCK_CAP: u16 = 256;
-/// How many extra block states fit.
-pub const STATE_CAP: u16 = 256;
+pub const BLOCK_CAP: u16 = 4096;
+/// How many extra block states fit. With the vanilla states they must fit the 16 bits of a
+/// chunk section's direct palette.
+pub const STATE_CAP: u16 = 4096;
 /// First extra item id (vanilla tops out near 1700).
 pub const ITEM_BASE: u16 = 17_000;
 /// How many extra items fit, block items included.

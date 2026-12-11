@@ -124,10 +124,11 @@ mod test {
     #[test]
     fn proper_network_bits_per_entry() {
         let addressable = 1u32 << BLOCK_NETWORK_MAX_BITS;
+        // Extra (mod) states follow the vanilla ones and go out in the same palette.
+        let states = u32::from(BlockStateId::COUNT) + u32::from(pumpkin_data::extra::STATE_CAP);
         assert!(
-            u32::from(BlockStateId::COUNT) <= addressable,
-            "We need to update our constants! {} states do not fit in {BLOCK_NETWORK_MAX_BITS} bits",
-            BlockStateId::COUNT
+            states <= addressable,
+            "We need to update our constants! {states} states do not fit in {BLOCK_NETWORK_MAX_BITS} bits",
         );
     }
 }
