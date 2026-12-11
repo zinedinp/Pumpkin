@@ -13,6 +13,7 @@
 
 use crate::tag::{GENERATED_TAG_COUNT, RegistryKey, Tag, get_latest_map};
 use arc_swap::ArcSwapOption;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -290,17 +291,17 @@ pub fn current(registry: RegistryKey, tag: &str) -> Option<Vec<u16>> {
 /// Every tag of `registry` as bound, vanilla's and those mods make, sorted
 /// by name.
 #[must_use]
-pub fn all(registry: RegistryKey) -> Vec<(String, &'static [u16])> {
-    let mut tags: Vec<(String, &'static [u16])> = get_latest_map(registry)
+pub fn all(registry: RegistryKey) -> Vec<(Cow<'static, str>, &'static [u16])> {
+    let mut tags: Vec<(Cow<'static, str>, &'static [u16])> = get_latest_map(registry)
         .entries()
-        .map(|(name, tag)| ((*name).to_owned(), tag.members()))
+        .map(|(name, tag)| (Cow::Borrowed(*name), tag.members()))
         .collect();
     if ANY.load(Ordering::Acquire) {
         with_bound(|bound| {
             let made = bound.iter().flat_map(|b| &b.made);
             tags.extend(
                 made.filter(|((r, _), _)| *r == registry)
-                    .map(|((_, name), m)| (name.clone(), m.ids)),
+                    .map(|((_, name), m)| (Cow::Owned(name.clone()), m.ids)),
             );
         });
     }
@@ -314,7 +315,7 @@ pub fn of(registry: RegistryKey, id: u16) -> Vec<String> {
     all(registry)
         .into_iter()
         .filter(|(_, ids)| ids.contains(&id))
-        .map(|(name, _)| name)
+        .map(|(name, _)| name.into_owned())
         .collect()
 }
 
