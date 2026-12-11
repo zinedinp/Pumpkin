@@ -11,12 +11,22 @@ use std::time::Duration;
 
 use super::channels::look::Target;
 use crate::concurrent_store::LegacySyncReentry;
+use pumpkin_core::entity::player::Player;
+use pumpkin_core::net::java::JavaClient;
+use pumpkin_core::net::java::pending::PendingConnection;
+use pumpkin_core::net::{ClientPlatform, GameProfile, PacketRateLimiter, PlayerConfig};
 use pumpkin_core::plugin::mods::ModHost;
 use pumpkin_core::plugin::player::player_chat::PlayerChatEvent;
 use pumpkin_core::server::Server;
+use pumpkin_data::packet::clientbound::play::CUSTOM_PAYLOAD;
+use pumpkin_mod::channel::{self, Agreed, Field, Packet, Scalar, Sender};
 use pumpkin_mod::config::Value;
 use pumpkin_mod::proto::look::Element;
+use pumpkin_mod::proto::mods::Outcome;
 use pumpkin_mod::{Manifest, ModuleKind, PreparedMod, PreparedModule, Side};
+use pumpkin_protocol::ConnectionState;
+use pumpkin_protocol::ser::NetworkReadExt;
+use tokio::io::{AsyncReadExt, DuplexStream};
 
 use super::WasmModHost;
 
@@ -150,6 +160,7 @@ async fn runs_and_stops(id: &str, kind: ModuleKind, path: PathBuf, plugin: bool)
 
     let line = ticked_line(&host, &server, id).await;
     assert!(line.ends_with(" greeting=hi"), "config reaches it: {line}");
+    echoes(&host, &server, id).await;
 
     host.stop(&server).await;
     assert!(host.running().is_empty());
@@ -241,4 +252,193 @@ async fn a_hanging_wasm_tick_runs_out_of_time() {
     }
     host.stop(&server).await;
     server.stop();
+}
+
+/// A Java player in `server`'s first world, and the other end of its connection.
+fn java_player(server: &Arc<Server>) -> (Arc<Player>, DuplexStream) {
+    let (transport, peer) = tokio::io::duplex(1 << 16);
+    let (read, write) = tokio::io::split(transport);
+    let pending = PendingConnection::from_transport(
+        Box::new(read),
+        Box::new(write),
+        ([127, 0, 0, 1], 25565).into(),
+        0,
+        PacketRateLimiter::new(false, 0.0, 0.0),
+        Arc::downgrade(server),
+    );
+    let profile: GameProfile = serde_json::from_value(serde_json::json!({
+        "id": uuid::Uuid::new_v4(),
+        "name": "echo",
+        "properties": [],
+    }))
+    .expect("a profile");
+    let mut client = JavaClient::from_pending(pending, profile.clone(), PlayerConfig::default());
+    client.connection_state.store(ConnectionState::Play);
+    client.start_outgoing_packet_task();
+    let world = server.worlds.load()[0].clone();
+    let player = Arc::new(Player::new(
+        Arc::new(ClientPlatform::Java(client)),
+        profile,
+        PlayerConfig::default(),
+        &world,
+        pumpkin_util::GameMode::Survival,
+    ));
+    player.client.set_player(player.clone());
+    world
+        .add_player(&player)
+        .expect("the player joins the world");
+    (player, peer)
+}
+
+/// The data of the first custom payload on `channel` that reaches `peer`.
+async fn payload(peer: &mut DuplexStream, channel: &str) -> Vec<u8> {
+    let mut received = Vec::new();
+    let mut chunk = [0; 4096];
+    loop {
+        let read = tokio::time::timeout(Duration::from_secs(10), peer.read(&mut chunk))
+            .await
+            .expect("the payload arrives")
+            .expect("the connection is open");
+        assert!(read > 0, "the connection closed");
+        received.extend_from_slice(&chunk[..read]);
+        let mut rest = received.as_slice();
+        // Uncompressed frames: a length, then the packet id and body.
+        while let Ok(length) = rest.get_var_int() {
+            let Ok(length) = usize::try_from(length.0) else {
+                break;
+            };
+            let Some((mut frame, after)) = rest.split_at_checked(length) else {
+                break;
+            };
+            rest = after;
+            if frame.get_var_int().is_ok_and(|id| id.0 == CUSTOM_PAYLOAD.0)
+                && frame.get_str().is_ok_and(|name| &*name == channel)
+            {
+                return frame.to_vec();
+            }
+        }
+    }
+}
+
+/// A packet of `counter:echo` from a player who agreed on it with feature `loud` comes back
+/// from mod `id`'s module, through its `receive` and `send`.
+async fn echoes(host: &WasmModHost, server: &Arc<Server>, id: &str) {
+    const ECHO: &str = "counter:echo";
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/mod_fixture");
+    // The same spec in every test; only its owner, which the host takes from the agreement,
+    // differs.
+    channel::set_local(channel::load_dir(&fixture, id));
+    let spec = channel::find(ECHO).expect("the fixture defines its channel");
+    let (player, mut peer) = java_player(server);
+    let agreed = Agreed {
+        name: ECHO.to_owned(),
+        owner: id.to_owned(),
+        server_version: spec.version.clone(),
+        client_version: spec.version.clone(),
+        features: vec!["loud".to_owned()],
+    };
+    let defined = &host.channels.defined;
+    defined.login(
+        player.gameprofile.id,
+        Outcome {
+            channels: vec![agreed],
+            ..Outcome::default()
+        },
+    );
+    defined.join(&player);
+    let uuid = player.gameprofile.id;
+    // A late abort of the same login does not undo a join.
+    defined.abort(uuid);
+    assert_eq!(defined.players(ECHO), vec![uuid]);
+    let loud = spec.feature_bits(&["loud".to_owned()]);
+    let fields = vec![
+        Field {
+            name: "text".to_owned(),
+            value: channel::Value::One(Scalar::Text("hello".to_owned())),
+        },
+        Field {
+            name: "volume".to_owned(),
+            value: channel::Value::One(Scalar::Unsigned(7)),
+        },
+    ];
+    let ping = Packet {
+        name: "ping".to_owned(),
+        fields: fields.clone(),
+    };
+    let data = channel::encode(&spec, &ping, loud, Sender::Client).expect("ping fits the spec");
+    defined.on_payload(&player, ECHO, &data);
+
+    let echoed = payload(&mut peer, ECHO).await;
+    let mut pong = channel::decode(&spec, &echoed, loud, Sender::Server).expect("a pong");
+    pong.fields.sort_by(|a, b| a.name.cmp(&b.name));
+    assert_eq!(
+        pong,
+        Packet {
+            name: "pong".to_owned(),
+            fields,
+        }
+    );
+    defined.leave(uuid);
+    assert!(defined.players(ECHO).is_empty());
+}
+
+#[test]
+fn a_mod_block_tag_reaches_the_lookups_and_the_tags_packet() {
+    use pumpkin_data::Block;
+    use pumpkin_data::packet::CURRENT_MC_VERSION;
+    use pumpkin_data::tag::{self, RegistryKey, Taggable};
+    use pumpkin_mod::registry::{BlockSpec, register_block};
+    use pumpkin_protocol::ClientPacket;
+    use pumpkin_protocol::java::client::config::CUpdateTags;
+
+    let block = register_block(
+        "tags_test:ore",
+        &BlockSpec {
+            tags: vec!["minecraft:mineable/pickaxe".into(), "tags_test:ores".into()],
+            ..BlockSpec::default()
+        },
+    )
+    .expect("the block registers");
+    let id = block.id.as_u16();
+    assert!(block.has_tag(&tag::Block::MINECRAFT_MINEABLE_PICKAXE));
+    assert!(block.id.has_tag(tag::Block::MINECRAFT_MINEABLE_PICKAXE));
+    assert_eq!(block.is_tagged_with("#mineable/pickaxe"), Some(true));
+    assert_eq!(block.is_tagged_with("tags_test:ores"), Some(true));
+    assert!(!block.has_tag(&tag::Block::MINECRAFT_MINEABLE_AXE));
+    assert!(!Block::STONE.has_tag(&tag::Block::MINECRAFT_MINEABLE_AXE));
+
+    let mut data = Vec::new();
+    CUpdateTags::new(&[RegistryKey::Block])
+        .write_packet_data(&mut data, &CURRENT_MC_VERSION)
+        .expect("the packet writes");
+    let mut read = data.as_slice();
+    assert_eq!(read.get_var_int().expect("a registry count").0, 1);
+    assert_eq!(&*read.get_str().expect("a registry"), "minecraft:block");
+    let count = read.get_var_int().expect("a tag count").0;
+    let mut tags = Vec::new();
+    for _ in 0..count {
+        let name = read.get_str().expect("a tag name");
+        let ids = (0..read.get_var_int().expect("an id count").0)
+            .map(|_| read.get_var_int().expect("an id").0)
+            .collect::<Vec<_>>();
+        tags.push((name, ids));
+    }
+    assert!(read.is_empty(), "nothing after the tags");
+    let members = |name: &str| {
+        tags.iter()
+            .find(|(tag, _)| &**tag == name)
+            .map(|(_, ids)| ids.clone())
+    };
+    let pickaxe = members("minecraft:mineable/pickaxe").expect("vanilla's tag is sent");
+    assert!(pickaxe.contains(&i32::from(id)), "with the mod block");
+    let stone = i32::from(Block::STONE.id.as_u16());
+    assert!(pickaxe.contains(&stone), "and vanilla's members");
+    assert_eq!(members("tags_test:ores"), Some(vec![i32::from(id)]));
+    assert_eq!(
+        tags.iter()
+            .filter(|(tag, _)| &**tag == "minecraft:mineable/pickaxe")
+            .count(),
+        1,
+        "a vanilla tag a mod adds to is sent once"
+    );
 }

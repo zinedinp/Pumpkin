@@ -22,6 +22,7 @@ interface lifecycle {
 /// `pumpkin-mod-server` with the feature `plugin`.
 world module {
     import mod-server:config/config@0.3.0;
+    import mod-server:channels/channels@0.3.0;
     export lifecycle;
 }
 
@@ -29,4 +30,10 @@ world module {
 /// `module`: `pumpkin-mod-server` with the feature `look`.
 world look-provider {
     export mod-server:look/provider@0.3.0;
+}
+
+/// The packets of the mod's channels. A module exports it next to
+/// `module`: `pumpkin-mod-server` with the feature `channels`.
+world channel-handler {
+    export mod-server:channels/handler@0.3.0;
 }

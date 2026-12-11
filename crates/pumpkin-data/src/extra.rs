@@ -3,11 +3,15 @@
 //! `[BlockStateId::COUNT, BlockStateId::COUNT + STATE_CAP)`, items in
 //! `[ITEM_BASE, ITEM_BASE + ITEM_CAP)`.
 //!
+//! Tags added at run time are in [`tags`].
+//!
 //! Only storage: whoever adds a block builds it; this module hands out the
 //! ids and finds it again. The generated lookups (`Block::from_id`,
 //! `BlockState::from_id`, `Item::from_id`, ...) fall back to it. Id lookups
 //! read lock-free slots; name lookups take a lock and are meant for
 //! commands and loading, not hot paths.
+
+pub mod tags;
 
 use crate::item::Item;
 use crate::{Block, BlockId, BlockState, BlockStateId};

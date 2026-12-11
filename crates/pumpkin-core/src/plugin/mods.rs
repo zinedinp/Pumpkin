@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use uuid::Uuid;
+
 use super::BoxFuture;
 use crate::server::Server;
 
@@ -36,10 +38,18 @@ pub trait ModHost: Send + Sync {
         None
     }
 
-    /// Whether the client that gave `answer` to [`Self::login_query`] may join; `answer` is none
-    /// when it did not understand the query. The error is the text it is turned away with.
-    fn check_login(&self, answer: Option<&[u8]>) -> Result<(), String> {
-        let _ = answer;
+    /// Whether `player`'s client, which gave `answer` to [`Self::login_query`], may join;
+    /// `answer` is none when it did not understand the query. The error is the text it is
+    /// turned away with. What the host agreed on with a client it lets in stays until the
+    /// player leaves, or until [`Self::login_aborted`].
+    fn check_login(&self, player: Uuid, answer: Option<&[u8]>) -> Result<(), String> {
+        let _ = (player, answer);
         Ok(())
+    }
+
+    /// The login of `player`, which [`Self::check_login`] let in, ended before the player
+    /// joined.
+    fn login_aborted(&self, player: Uuid) {
+        let _ = player;
     }
 }

@@ -16,7 +16,7 @@ crate-type = ["cdylib"]
 plugin = ["pumpkin-mod-server/plugin"]
 
 [dependencies]
-pumpkin-mod-server = { git = "https://github.com/zinedinp/pumpkin-mod", branch = "main", features = ["look"] }
+pumpkin-mod-server = { git = "https://github.com/zinedinp/pumpkin-mod", branch = "main", features = ["look", "channels"] }
 
 # The host's own plugin API, so the guest matches its WIT.
 [patch."https://github.com/zinedinp/Pumpkin"]

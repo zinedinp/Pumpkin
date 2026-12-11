@@ -1,10 +1,13 @@
 //! The mod host's test module. It counts its ticks and answers look requests with the count and
 //! the config value `greeting`. `init` fails when the config value `fail_init` is true. With the
 //! feature `plugin` it also registers a chat handler in `on-load`, and `init` fails unless
-//! `on-load` ran first. `tick` never returns when the config value `hang_tick` is true.
+//! `on-load` ran first. `tick` never returns when the config value `hang_tick` is true. On the
+//! channel `counter:echo` (`data/counter/channels/echo.toml`) it answers a `ping` with a `pong`
+//! of the same fields.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use pumpkin_mod_server::channels::{self, Packet};
 use pumpkin_mod_server::config::{self, Value};
 use pumpkin_mod_server::look::{self, Answer, Element, Request};
 
@@ -55,6 +58,23 @@ impl look::Provider for Look {
 }
 
 pumpkin_mod_server::register_look!(Look);
+
+struct Echo;
+
+impl channels::Handler for Echo {
+    async fn receive(player: String, channel: String, packet: Packet) {
+        if packet.name == "ping" {
+            let pong = Packet {
+                name: "pong".into(),
+                fields: packet.fields,
+            };
+            // The host's test sees a missing pong.
+            let _ = channels::send(&player, &channel, &pong);
+        }
+    }
+}
+
+pumpkin_mod_server::register_channel_handler!(Echo);
 
 #[cfg(feature = "plugin")]
 mod plugin {

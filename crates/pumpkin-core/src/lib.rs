@@ -235,9 +235,17 @@ pub async fn serve_java_connection(server: Arc<Server>, mut pending: PendingConn
         () = server.stop_token.cancelled() => PacketHandlerResult::Stop,
     };
 
+    // The mod host keeps what it agreed on with this client until the player leaves.
+    let mods_checked = pending.mods_checked;
+    let login_aborted = || {
+        if let (Some(player), Some(host)) = (mods_checked, server.mod_host.get()) {
+            host.login_aborted(player);
+        }
+    };
     match login_result {
         PacketHandlerResult::Stop => {
             pending.close();
+            login_aborted();
         }
         PacketHandlerResult::ReadyToPlay(profile, config) => {
             let mut java_client =
@@ -273,6 +281,8 @@ pub async fn serve_java_connection(server: Arc<Server>, mut pending: PendingConn
                 // Unregister last: a login that waits for this player to disappear (see
                 // `receive_velocity_plugin_response`) must then read the final saved data.
                 server.remove_player(&player);
+            } else {
+                login_aborted();
             }
         }
     }

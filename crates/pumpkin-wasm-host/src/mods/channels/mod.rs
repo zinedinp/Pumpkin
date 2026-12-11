@@ -2,7 +2,9 @@
 //!
 //! `melon:look` gives the look panel's lines, `melon:swap` breaks and places in one step and
 //! `melon:movement` allows custom movement states. The payloads are `pumpkin_mod::proto`'s.
+//! The channels mods define themselves are in [`defined`].
 
+pub mod defined;
 pub mod look;
 mod movement;
 mod swap;
@@ -24,10 +26,12 @@ use uuid::Uuid;
 /// The handlers' source in the plugin manager.
 pub const SOURCE: &str = "mod:melon";
 
-/// The channels' state: the look providers and what each player's client registered.
+/// The channels' state: the look providers, what each player's client registered and the
+/// mods' own channels.
 #[derive(Default)]
 pub struct Channels {
     pub look: look::Providers,
+    pub defined: defined::Defined,
     players: Mutex<HashMap<Uuid, PlayerChannels>>,
 }
 
@@ -88,6 +92,7 @@ impl Channels {
     pub fn unregister(&self, server: &Server) {
         drop(server.plugin_manager.unregister_handlers(SOURCE));
         self.players().clear();
+        self.defined.clear();
     }
 
     fn on_payload(&self, server: &Arc<Server>, player: &Arc<Player>, channel: &str, data: &[u8]) {
@@ -95,7 +100,7 @@ impl Channels {
             proto::look::CHANNEL => look::on_payload(self, server, player, data),
             proto::swap::CHANNEL => swap::on_payload(server, player, data),
             proto::movement::CHANNEL => movement::on_payload(self, server, player, data),
-            _ => {}
+            _ => self.defined.on_payload(player, channel, data),
         }
     }
 
@@ -153,7 +158,9 @@ handle!(PlayerUnregisterChannelEvent, |channels, _server, event| {
 });
 handle!(PlayerJoinEvent, |channels, _server, event| {
     channels.look.offer_channel(&event.player);
+    channels.defined.join(&event.player);
 });
 handle!(PlayerLeaveEvent, |channels, _server, event| {
     channels.players().remove(&event.player.gameprofile.id);
+    channels.defined.leave(event.player.gameprofile.id);
 });

@@ -135,6 +135,8 @@ pub struct PluginHostState {
     pub name: Option<String>,
     /// The zip mod this plugin is a module of.
     pub mod_id: Option<String>,
+    /// For a mod's module: the mods' channels, which it sends on.
+    pub mod_channels: Option<Arc<crate::mods::channels::Channels>>,
     pub marketplace_metadata: Option<crate::signature::PumpkinMetadata>,
     /// Host filesystem data folder path for native WIT plugins (which do not run inside a WASI preopen).
     pub native_data_folder: Option<String>,
@@ -164,6 +166,7 @@ impl PluginHostState {
             permissions: Vec::new(),
             name: None,
             mod_id: None,
+            mod_channels: None,
             marketplace_metadata: None,
             native_data_folder: None,
         }

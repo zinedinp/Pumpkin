@@ -80,6 +80,7 @@ fn element(element: elements::Element) -> protocol::Element {
             max: hearts.max,
         },
         elements::Element::Space(width) => protocol::Element::Space(width),
+        elements::Element::Icon(sprite) => protocol::Element::Icon(sprite),
     }
 }
 

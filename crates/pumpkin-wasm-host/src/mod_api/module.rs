@@ -13,7 +13,8 @@ use pumpkin_mod::proto::look::Target;
 use wasmtime::component::InstancePre;
 use wasmtime::{AsContextMut, Store, StoreContextMut};
 
-use super::bindings::{look_provider, module};
+use super::bindings::{channel_handler, look_provider, module};
+use super::channels::{self, HandlerIndices};
 use super::look::{self, LookIndices};
 use crate::bindings::PluginIndices;
 
@@ -21,6 +22,8 @@ use crate::bindings::PluginIndices;
 pub const MODULE_WORLD: &str = "mod-server:module@0.3.0/module";
 /// The optional look world, as a native library names it.
 pub const LOOK_WORLD: &str = "mod-server:module@0.3.0/look-provider";
+/// The optional channel handler world, as a native library names it.
+pub const CHANNEL_WORLD: &str = "mod-server:module@0.3.0/channel-handler";
 /// The plugin world a module that uses the plugin API exports too.
 pub const PLUGIN_WORLD: &str = "pumpkin:plugin@0.2.0/plugin";
 
@@ -29,24 +32,26 @@ pub const PLUGIN_WORLD: &str = "pumpkin:plugin@0.2.0/plugin";
 pub const EPOCH: Duration = Duration::from_millis(100);
 /// Epochs that loading, `init` and `shutdown` may run: 10 s, as on the client.
 pub const LONG_DEADLINE: u64 = 100;
-/// Epochs that `tick` and `gather` may run: 2 s, as on the client. Each `tick` renews it, so
+/// Epochs that `tick`, `gather` and `receive` may run: 2 s, as on the client. Each `tick` renews it, so
 /// it also bounds a plugin event handler of the module.
 pub const DEADLINE: u64 = 20;
 
 type Lifecycle = module::exports::mod_server::module::lifecycle::Guest;
 type LifecycleIndices = module::exports::mod_server::module::lifecycle::GuestIndices;
 type Look = look_provider::exports::mod_server::look::provider::Guest;
+type Handler = channel_handler::exports::mod_server::channels::handler::Guest;
 
 /// A component checked against the mod worlds, before instantiation.
 pub struct PreparedComponent {
     instance_pre: InstancePre<PluginHostState>,
     lifecycle: LifecycleIndices,
     look: Option<LookIndices>,
+    channels: Option<HandlerIndices>,
     plugin: Option<PluginIndices>,
 }
 
-/// Finds the component's exports: `lifecycle` (required), `look/provider` and, with `plugin`,
-/// the plugin world.
+/// Finds the component's exports: `lifecycle` (required), `look/provider`, `channels/handler`
+/// and, with `plugin`, the plugin world.
 pub fn prepare_component(
     instance_pre: &InstancePre<PluginHostState>,
     plugin: bool,
@@ -54,6 +59,7 @@ pub fn prepare_component(
     Ok(PreparedComponent {
         lifecycle: LifecycleIndices::new(instance_pre)?,
         look: LookIndices::find(instance_pre)?,
+        channels: HandlerIndices::find(instance_pre)?,
         plugin: plugin
             .then(|| PluginIndices::new(instance_pre))
             .transpose()?,
@@ -65,6 +71,7 @@ pub fn prepare_component(
 pub struct ComponentExports {
     pub lifecycle: Lifecycle,
     pub look: Option<Look>,
+    pub channels: Option<Handler>,
     /// The plugin world's exports, for a module that uses the plugin API.
     pub plugin: Option<crate::bindings::Plugin>,
 }
@@ -84,6 +91,10 @@ pub async fn instantiate_component(
             .look
             .map(|look| look.load(&mut *store, &instance))
             .transpose()?,
+        channels: prepared
+            .channels
+            .map(|channels| channels.load(&mut *store, &instance))
+            .transpose()?,
         plugin: prepared
             .plugin
             .map(|plugin| plugin.load(&mut *store, &instance))
@@ -92,21 +103,27 @@ pub async fn instantiate_component(
 }
 
 /// A native module's worlds.
-pub struct NativeExports<L, P> {
+pub struct NativeExports<L, P, C> {
     pub lifecycle: Arc<L>,
     pub look: Option<Arc<P>>,
+    pub channels: Option<Arc<C>>,
 }
 
 /// For a native module called on its own store.
-pub type SequentialExports =
-    NativeExports<module::native::Module, look_provider::native::LookProvider>;
+pub type SequentialExports = NativeExports<
+    module::native::Module,
+    look_provider::native::LookProvider,
+    channel_handler::native::ChannelHandler,
+>;
 /// For a native module on the concurrent bridge.
 pub type ConcurrentExports = NativeExports<
     module::native_concurrent::Module,
     look_provider::native_concurrent::LookProvider,
+    channel_handler::native_concurrent::ChannelHandler,
 >;
 
-/// Loads `module` from the native library at `path`, and `look-provider` when it exports it.
+/// Loads `module` from the native library at `path`, and `look-provider` and `channel-handler`
+/// when it exports them.
 ///
 /// # Safety
 ///
@@ -124,9 +141,18 @@ pub unsafe fn load_native_sequential(
     } else {
         None
     };
+    let channels = if pumpkin_mod_native::exports_native_wit_world(path, CHANNEL_WORLD) {
+        // SAFETY: as above.
+        Some(Arc::new(unsafe {
+            channel_handler::native::ChannelHandler::new(path)
+        }?))
+    } else {
+        None
+    };
     Ok(NativeExports {
         lifecycle: Arc::new(lifecycle),
         look,
+        channels,
     })
 }
 
@@ -148,9 +174,18 @@ pub unsafe fn load_native_concurrent(
     } else {
         None
     };
+    let channels = if pumpkin_mod_native::exports_native_wit_world(path, CHANNEL_WORLD) {
+        // SAFETY: as above.
+        Some(Arc::new(unsafe {
+            channel_handler::native_concurrent::ChannelHandler::new(path)
+        }?))
+    } else {
+        None
+    };
     Ok(NativeExports {
         lifecycle: Arc::new(lifecycle),
         look,
+        channels,
     })
 }
 
@@ -163,6 +198,9 @@ impl ConcurrentExports {
         self.lifecycle.attach_concurrent_store(Arc::clone(runner));
         if let Some(look) = &self.look {
             look.attach_concurrent_store(Arc::clone(runner));
+        }
+        if let Some(channels) = &self.channels {
+            channels.attach_concurrent_store(Arc::clone(runner));
         }
     }
 }
@@ -186,6 +224,7 @@ pub enum ServerModule {
         plugin: Arc<WasmPlugin>,
         lifecycle: Lifecycle,
         look: Option<Look>,
+        channels: Option<Handler>,
     },
     /// A native library on its own store.
     Native {
@@ -216,6 +255,16 @@ impl ServerModule {
             Self::Wasm { look, .. } => look.is_some(),
             Self::Native { exports, .. } => exports.look.is_some(),
             Self::NativeConcurrent { exports, .. } => exports.look.is_some(),
+        }
+    }
+
+    /// Whether the module exports `channels/handler`.
+    #[must_use]
+    pub const fn has_channel_handler(&self) -> bool {
+        match self {
+            Self::Wasm { channels, .. } => channels.is_some(),
+            Self::Native { exports, .. } => exports.channels.is_some(),
+            Self::NativeConcurrent { exports, .. } => exports.channels.is_some(),
         }
     }
 
@@ -342,6 +391,63 @@ impl ServerModule {
             _ => None,
         };
         Ok(answer.map(look::gathered))
+    }
+
+    /// Gives `channels/handler` a packet from `player` on `channel`; nothing without the
+    /// export.
+    pub async fn receive(
+        &self,
+        player: uuid::Uuid,
+        channel: String,
+        packet: pumpkin_mod::channel::Packet,
+    ) -> wasmtime::Result<()> {
+        let player = player.to_string();
+        let packet = channels::to_wit(packet);
+        match self {
+            Self::Wasm {
+                plugin,
+                channels: Some(handler),
+                ..
+            } => {
+                arm(plugin, DEADLINE).await?;
+                let func = handler.func_receive();
+                plugin
+                    .store
+                    .call_guest(move |mut guest| {
+                        Box::pin(async move { guest.call(func, (player, channel, packet)).await })
+                    })
+                    .await
+            }
+            Self::Native {
+                store,
+                exports:
+                    NativeExports {
+                        channels: Some(handler),
+                        ..
+                    },
+            } => {
+                let handler = Arc::clone(handler);
+                on_own_store(store, move |store| {
+                    handler.call_receive(store, &player, &channel, &packet)
+                })
+                .await
+            }
+            Self::NativeConcurrent {
+                plugin,
+                exports:
+                    NativeExports {
+                        channels: Some(handler),
+                        ..
+                    },
+            } => {
+                let handler = Arc::clone(handler);
+                bridged(plugin, move || {
+                    handler.call_receive(&player, &channel, &packet)
+                })
+                .await
+            }
+            _ => Ok(()),
+        }
     }
 }
 

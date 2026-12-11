@@ -149,7 +149,7 @@ impl PendingConnection {
         server: &Arc<Server>,
         profile: &GameProfile,
     ) -> Option<PacketHandlerResult> {
-        if !self.mods_checked
+        if self.mods_checked.is_none()
             && let Some(query) = server.mod_host.get().and_then(|host| host.login_query())
         {
             // The login goes on once the client answers: `handle_plugin_response`.

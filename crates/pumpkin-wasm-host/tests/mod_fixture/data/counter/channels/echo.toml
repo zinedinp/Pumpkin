@@ -1,0 +1,25 @@
+# The test module's channel: it answers each `ping` with a `pong` of the same fields.
+name = "counter:echo"
+version = "1.0.0"
+features = ["loud"]
+
+[header]
+bits = 16
+kind = { mask = "0xFF00" }
+features = { mask = "0x0001" }
+
+[packet.ping]
+kind = 1
+direction = "c2s"
+fields = [
+  { name = "text", type = "string", max = 64 },
+  { name = "volume", type = "u8", feature = "loud" },
+]
+
+[packet.pong]
+kind = 2
+direction = "s2c"
+fields = [
+  { name = "text", type = "string", max = 64 },
+  { name = "volume", type = "u8", feature = "loud" },
+]

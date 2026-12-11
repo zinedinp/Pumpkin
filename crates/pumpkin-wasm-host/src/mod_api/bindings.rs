@@ -34,7 +34,7 @@ macro_rules! define_world {
     };
 }
 
-/// World `module`: the config import and the `lifecycle` export.
+/// World `module`: the config and channels imports and the `lifecycle` export.
 pub mod module {
     define_world!("mod-server:module/module");
 }
@@ -42,4 +42,9 @@ pub mod module {
 /// World `look-provider`: the `mod-server:look/provider` export.
 pub mod look_provider {
     define_world!("mod-server:module/look-provider");
+}
+
+/// World `channel-handler`: the `mod-server:channels/handler` export.
+pub mod channel_handler {
+    define_world!("mod-server:module/channel-handler");
 }

@@ -76,8 +76,8 @@ pub struct PendingConnection {
     pub velocity_message_id: Option<i32>,
     /// The profile waiting for the answer to the mod host's login query.
     pub mods_query: Option<GameProfile>,
-    /// The mod host's login query was answered and let the client in.
-    pub mods_checked: bool,
+    /// The player the mod host's login query let in, once the client answered.
+    pub mods_checked: Option<uuid::Uuid>,
     /// Whether a login was started. Used to reject a second `SLoginStart`, which
     /// would otherwise replace an already authenticated profile.
     pub login_started: bool,
@@ -139,7 +139,7 @@ impl PendingConnection {
             vine_challenge: None,
             velocity_message_id: None,
             mods_query: None,
-            mods_checked: false,
+            mods_checked: None,
             server,
             local_profile: None,
         }

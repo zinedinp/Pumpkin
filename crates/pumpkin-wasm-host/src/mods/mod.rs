@@ -4,7 +4,8 @@
 //! gets `init` once, `tick` every game tick and `shutdown` at the end. One that also exports the
 //! plugin world gets the plugin API: `on-load` with a context before `init`, `on-unload` after
 //! `shutdown`, and whatever it registered goes when it stops. The mod's manifest permissions
-//! apply to it, not its plugin metadata's.
+//! apply to it, not its plugin metadata's. One that exports `mod-server:channels/handler` gets
+//! the packets of its mod's channels, in order, one `receive` at a time.
 
 use std::any::Any;
 use std::path::{Path, PathBuf};
@@ -25,13 +26,15 @@ use pumpkin_core::plugin::{BoxFuture, Context, PluginFuture, PluginMetadata};
 use pumpkin_core::server::Server;
 use pumpkin_mod::proto::mods::{self as mods_proto, Hello};
 use pumpkin_mod::{ModError, ModsConfig, ModuleKind, PreparedMod, PreparedModule};
+use tokio::sync::mpsc;
 use tracing::{error, info, warn};
 use wasmtime::component::Linker;
 use wasmtime::{Engine, Store};
 
 use crate::runtime::{self, Sandbox, StoreHandleConcurrentRunner};
 use channels::Channels;
-use channels::look::{Gathered, LookProvider, Providers, Target};
+use channels::defined::{Incoming, Receiver};
+use channels::look::{Gathered, LookProvider, Target};
 
 pub mod channels;
 #[cfg(test)]
@@ -44,7 +47,7 @@ pub struct WasmModHost {
     prepared: Mutex<Vec<PreparedMod>>,
     /// The mods and ids a joining client must share, from `prepare`.
     hello: Mutex<Hello>,
-    /// Melon's plugin channels, with the modules' look providers.
+    /// Melon's plugin channels, with the modules' look providers, and the mods' channels.
     channels: Arc<Channels>,
     legacy_sync_reentry: LegacySyncReentry,
     task_scheduler: Arc<TaskScheduler>,
@@ -61,6 +64,8 @@ struct Running {
     /// The plugin context, for a module that uses the plugin API.
     context: Option<Arc<Context>>,
     look: Mutex<Option<Arc<dyn LookProvider>>>,
+    /// The queue of its `channels/handler`, while it gets packets.
+    receiver: Mutex<Option<Arc<Receiver>>>,
     /// A `tick` call is still running.
     busy: AtomicBool,
     /// Failed or stopping: no more calls.
@@ -169,6 +174,7 @@ impl WasmModHost {
         let mut state = PluginHostState::new();
         sandbox.apply(&mut state);
         state.mod_id = Some(id.clone());
+        state.mod_channels = Some(Arc::clone(&self.channels));
         state.name = Some(plugin_name.clone());
         state.server = Some(Arc::clone(server));
 
@@ -214,6 +220,7 @@ impl WasmModHost {
             module,
             context,
             look: Mutex::new(None),
+            receiver: Mutex::new(None),
             busy: AtomicBool::new(false),
             off: AtomicBool::new(false),
         });
@@ -224,19 +231,34 @@ impl WasmModHost {
             .map_err(|error| format!("{error:#}"))
             .flatten();
         if let Err(error) = init {
-            stop_module(server, &self.channels.look, &running, false).await;
+            stop_module(server, &self.channels, &running, false).await;
             return Err(wasmtime::Error::msg(format!("init failed: {error}")));
         }
+        self.attach(server, &running, id);
+        Ok(running)
+    }
+
+    /// Hands the started module of mod `id` what it exports beside the lifecycle: look lines
+    /// and its channels' packets.
+    fn attach(&self, server: &Server, running: &Arc<Running>, id: &str) {
         if running.module.has_look() {
             let provider: Arc<dyn LookProvider> = Arc::new(ModLook {
-                module: Arc::downgrade(&running),
-                source: id.clone(),
+                module: Arc::downgrade(running),
+                source: id.to_owned(),
                 warned: AtomicBool::new(false),
             });
             *running.look.lock().unwrap_or_else(PoisonError::into_inner) = Some(provider.clone());
             self.channels.look.register(server, provider);
         }
-        Ok(running)
+        if running.module.has_channel_handler() {
+            let (receiver, packets) = Receiver::new(id.to_owned());
+            spawn_receiver(server, Arc::downgrade(running), packets);
+            *running
+                .receiver
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&receiver));
+            self.channels.defined.register(receiver);
+        }
     }
 
     /// A component; with the plugin API when it exports `pumpkin:plugin/metadata`.
@@ -291,6 +313,7 @@ impl WasmModHost {
                 plugin,
                 lifecycle: exports.lifecycle,
                 look: exports.look,
+                channels: exports.channels,
             },
             metadata,
         ))
@@ -436,9 +459,34 @@ fn spawn_epoch_ticker(engine: &Engine) -> std::io::Result<()> {
         .map(drop)
 }
 
+/// Works off a module's queue of packets, one `receive` at a time, until its receiver is gone.
+fn spawn_receiver(server: &Server, module: Weak<Running>, mut packets: mpsc::Receiver<Incoming>) {
+    server.spawn_task(async move {
+        // A failed call was logged; later ones stay quiet.
+        let mut warned = false;
+        while let Some(incoming) = packets.recv().await {
+            let Some(running) = module.upgrade() else {
+                break;
+            };
+            if running.off.load(Ordering::Relaxed) {
+                break;
+            }
+            let received = running
+                .module
+                .receive(incoming.player, incoming.channel, incoming.packet)
+                .await;
+            if let Err(error) = received
+                && !std::mem::replace(&mut warned, true)
+            {
+                warn!("{}: channel `receive` failed: {error:#}", running.label);
+            }
+        }
+    });
+}
+
 /// Ends a module: `shutdown` (when `started`: its `init` went through), then the plugin's
 /// `on-unload` and what it registered.
-async fn stop_module(server: &Arc<Server>, looks: &Providers, running: &Running, started: bool) {
+async fn stop_module(server: &Arc<Server>, channels: &Channels, running: &Running, started: bool) {
     running.off.store(true, Ordering::SeqCst);
     let look = running
         .look
@@ -446,7 +494,15 @@ async fn stop_module(server: &Arc<Server>, looks: &Providers, running: &Running,
         .unwrap_or_else(PoisonError::into_inner)
         .take();
     if let Some(look) = look {
-        looks.unregister(&look);
+        channels.look.unregister(&look);
+    }
+    let receiver = running
+        .receiver
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    if let Some(receiver) = receiver {
+        channels.defined.unregister(&receiver);
     }
     // A module whose `init` failed gets no `shutdown`; its plugin side still ends.
     if started && let Err(error) = running.module.shutdown().await {
@@ -492,6 +548,7 @@ impl ModHost for WasmModHost {
         let hello = if mods.is_empty() {
             Hello {
                 mods: Vec::new(),
+                channels: Vec::new(),
                 fingerprint: pumpkin_mod::registry::fingerprint(),
             }
         } else {
@@ -510,11 +567,17 @@ impl ModHost for WasmModHost {
         })
     }
 
-    fn check_login(&self, answer: Option<&[u8]>) -> Result<(), String> {
-        mods_proto::check(
+    fn check_login(&self, player: uuid::Uuid, answer: Option<&[u8]>) -> Result<(), String> {
+        let outcome = mods_proto::check(
             &self.hello.lock().unwrap_or_else(PoisonError::into_inner),
             answer,
-        )
+        )?;
+        self.channels.defined.login(player, outcome);
+        Ok(())
+    }
+
+    fn login_aborted(&self, player: uuid::Uuid) {
+        self.channels.defined.abort(player);
     }
 
     fn start<'a>(&'a self, server: &'a Arc<Server>) -> BoxFuture<'a, ()> {
@@ -558,7 +621,7 @@ impl ModHost for WasmModHost {
                 std::mem::take(&mut *self.modules.lock().unwrap_or_else(PoisonError::into_inner));
             // Dependents first: mods start in dependency order.
             for running in modules.iter().rev() {
-                stop_module(server, &self.channels.look, running, true).await;
+                stop_module(server, &self.channels, running, true).await;
             }
             self.channels.unregister(server);
         })

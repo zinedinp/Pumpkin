@@ -15,12 +15,12 @@ impl PendingConnection {
             let checked = server
                 .mod_host
                 .get()
-                .map_or(Ok(()), |host| host.check_login(answer));
+                .map_or(Ok(()), |host| host.check_login(profile.id, answer));
             if let Err(reason) = checked {
                 self.kick(TextComponent::text(reason)).await;
                 return Some(PacketHandlerResult::Stop);
             }
-            self.mods_checked = true;
+            self.mods_checked = Some(profile.id);
             return self.finish_login(server, &profile).await;
         }
         let proxy_config = &server.advanced_config.networking.proxy;

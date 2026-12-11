@@ -1,0 +1,74 @@
+// GENERATED from pumpkin-mod wit/server; do not edit. Regenerate: PUMPKIN_BLESS_WIT=1 cargo test -p pumpkin-wasm-host mod_server_wit
+package mod-server:channels@0.3.0;
+
+/// Packets of a mod's channel (`data/<ns>/channels/<name>.toml`), as the
+/// host decodes them from the channel's bit layout.
+interface types {
+    /// One value of a field.
+    variant scalar {
+        boolean(bool),
+        /// `i8` to `i64`, `varint`, `varlong`.
+        signed(s64),
+        /// `u8` to `u64` and `packed` bits.
+        unsigned(u64),
+        /// `f32`, `f64`.
+        float(f64),
+        text(string),
+        bytes(list<u8>),
+        /// Hyphenated.
+        uuid(string),
+        pos(tuple<s32, s32, s32>),
+    }
+
+    variant value {
+        one(scalar),
+        /// A `list` field.
+        many(list<scalar>),
+    }
+
+    record field {
+        name: string,
+        value: value,
+    }
+
+    /// A packet of the channel, by its name in the spec (`[packet.<name>]`);
+    /// fields in any order, those of features not active left out.
+    record packet {
+        name: string,
+        fields: list<field>,
+    }
+
+    /// A channel both sides run, as negotiated at login.
+    record negotiated {
+        channel: string,
+        /// The other side's protocol version.
+        version: string,
+        /// The features both offer.
+        features: list<string>,
+    }
+}
+
+/// Sends on the module's mod's channels.
+///
+/// Client counterpart: `mod-client:channels/channels`.
+interface channels {
+    use types.{packet, negotiated};
+
+    /// Sends `packet` to the player with uuid `player`. Fails when the
+    /// channel is not active for them, is not the module's mod's, or the
+    /// packet does not fit its spec.
+    send: func(player: string, channel: string, packet: packet) -> result<_, string>;
+    /// The channel as negotiated with `player`; none when it is not active.
+    active: func(player: string, channel: string) -> option<negotiated>;
+    /// The players the channel is active for.
+    players: func(channel: string) -> list<string>;
+}
+
+/// What a module exports to get its mod's packets.
+interface handler {
+    use types.{packet};
+
+    /// A packet from `player` on `channel`, decoded and checked against
+    /// the spec. One call at a time, like the lifecycle.
+    receive: async func(player: string, channel: string, packet: packet);
+}

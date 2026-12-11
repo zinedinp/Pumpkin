@@ -42,6 +42,9 @@ interface elements {
         hearts(hearts),
         /// Empty width in GUI pixels.
         space(u32),
+        /// A GUI sprite (`minecraft:hud/heart/full`, `glance:check`),
+        /// 9 by 9 pixels.
+        icon(string),
     }
 
     /// Elements placed left to right.

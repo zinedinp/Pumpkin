@@ -4,6 +4,7 @@ use crate::{ClientPacket, WritingError, ser::NetworkWriteExt};
 
 use crate::codec::var_int::VarInt;
 use pumpkin_data::{
+    extra::tags,
     packet::clientbound::config::UPDATE_TAGS,
     tag::{RegistryKey, get_registry_key_tags},
 };
@@ -38,20 +39,36 @@ impl ClientPacket for CUpdateTags<'_> {
         write.write_list(&valid_keys, |p, &registry_key| {
             p.write_string(&format!("minecraft:{}", registry_key.identifier_string()))?;
 
-            let Some(values) = get_registry_key_tags(*version, registry_key) else {
-                // no tags defined for that registry key in this version
-                // write an empty list and continue
-                p.write_var_int(&VarInt::from(0))?;
-                return Ok(());
-            };
-            p.write_var_int(&values.len().try_into().map_err(|_| {
-                WritingError::Message(format!("{} isn't representable as a VarInt", values.len()))
+            let vanilla: Vec<_> = get_registry_key_tags(*version, registry_key)
+                .map(|values| values.entries().collect())
+                .unwrap_or_default();
+            // Mods' tags: members of a vanilla tag join it, new tags follow the vanilla ones.
+            let extra = tags::all(registry_key);
+            let added_to = |key: &str| extra.iter().find(|(name, _)| name == key);
+            let new_tags: Vec<_> = extra
+                .iter()
+                .filter(|(name, _)| !vanilla.iter().any(|(key, _)| *key == name))
+                .collect();
+            let count = vanilla.len() + new_tags.len();
+            p.write_var_int(&count.try_into().map_err(|_| {
+                WritingError::Message(format!("{count} isn't representable as a VarInt"))
             })?)?;
 
-            for (key, values) in values.entries() {
+            for (key, tag) in vanilla {
                 // This is technically a `ResourceLocation` but same thing
                 p.write_string_bounded(key, u16::MAX as usize)?;
-                p.write_list(values.1, |p, &id| p.write_var_int(&VarInt::from(id)))?;
+                match added_to(key) {
+                    None => p.write_list(tag.1, |p, &id| p.write_var_int(&VarInt::from(id)))?,
+                    Some((_, ids)) => {
+                        let mut all = tag.1.to_vec();
+                        all.extend(ids.iter().filter(|id| !tag.1.contains(id)));
+                        p.write_list(&all, |p, &id| p.write_var_int(&VarInt::from(id)))?;
+                    }
+                }
+            }
+            for (key, ids) in new_tags {
+                p.write_string_bounded(key, u16::MAX as usize)?;
+                p.write_list(ids, |p, &id| p.write_var_int(&VarInt::from(id)))?;
             }
 
             Ok(())
