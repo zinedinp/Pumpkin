@@ -78,7 +78,9 @@ impl JavaClient {
             first_good,
             packets: 1,
             fall_flying: false,
-            extra_speed: 0.0,
+            extra_speed: player
+                .move_allowance
+                .extra_speed(server.tick_count.load(Ordering::Relaxed)),
             runs_normally: server.tick_rate_manager.runs_normally(),
         };
         if move_check::run(&server.move_checks.load(), player, &attempt) == MoveVerdict::Reject {

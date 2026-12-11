@@ -511,6 +511,7 @@ impl ModHost for WasmModHost {
             for running in modules.iter().rev() {
                 stop_module(server, &self.channels.look, running, true).await;
             }
+            self.channels.unregister(server);
         })
     }
 }

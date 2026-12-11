@@ -84,6 +84,12 @@ impl Channels {
         manager.register_blocking::<PlayerLeaveEvent, _>(handler, EventPriority::Normal, source());
     }
 
+    /// Takes the handlers off `server`'s plugin manager again.
+    pub fn unregister(&self, server: &Server) {
+        drop(server.plugin_manager.unregister_handlers(SOURCE));
+        self.players().clear();
+    }
+
     fn on_payload(&self, server: &Arc<Server>, player: &Arc<Player>, channel: &str, data: &[u8]) {
         match channel {
             proto::look::CHANNEL => look::on_payload(self, server, player, data),
