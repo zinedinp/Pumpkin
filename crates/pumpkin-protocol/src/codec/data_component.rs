@@ -3765,6 +3765,31 @@ mod tests {
         bytes
     }
 
+    /// Vanilla `SwingAnimationType`'s ids: NONE 0, WHACK 1, STAB 2.
+    #[test]
+    fn swing_animations_use_vanilla_network_ids() {
+        for (animation_type, id) in [
+            (SwingAnimationType::None, 0),
+            (SwingAnimationType::Whack, 1),
+            (SwingAnimationType::Stab, 2),
+        ] {
+            let mut encoded = Vec::new();
+            SwingAnimationImpl {
+                animation_type,
+                duration: 6,
+            }
+            .serialize(&mut encoded)
+            .unwrap();
+            assert_eq!(encoded, [id, 6], "{animation_type:?}");
+            let decoded = SwingAnimationImpl::deserialize(&mut encoded.as_slice()).unwrap();
+            assert_eq!(decoded.animation_type, animation_type);
+        }
+        assert_eq!(
+            SwingAnimationImpl::DEFAULT.animation_type,
+            SwingAnimationType::Whack
+        );
+    }
+
     #[test]
     fn partial_profile_is_written_with_a_false_tag() {
         let mut encoded = Vec::new();
