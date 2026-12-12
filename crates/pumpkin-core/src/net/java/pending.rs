@@ -24,7 +24,7 @@ use pumpkin_protocol::{
         },
     },
     packet::MultiVersionJavaPacket,
-    ser::{NetworkReadExt, NetworkReadSliceExt, NetworkWriteExt, ReadingError},
+    ser::{NetworkReadExt, NetworkWriteExt, ReadingError},
 };
 use pumpkin_util::{Hand, text::TextComponent, version::JavaMinecraftVersion};
 use tokio::{
@@ -47,9 +47,8 @@ use crate::{
     },
 };
 
+use super::debug_info::{BRAND_CHANNEL, read_brand};
 use super::{JavaClient, JavaReadHalf, JavaWriteHalf};
-
-const BRAND_CHANNEL_PREFIX: &str = "minecraft:brand";
 
 /// How long a connection may stay silent before login finishes.
 ///
@@ -724,12 +723,11 @@ impl PendingConnection {
 
     pub async fn handle_plugin_message(&mut self, plugin_message: SPluginMessage<'_>) {
         debug!("Handling plugin message");
-        if plugin_message.channel.starts_with(BRAND_CHANNEL_PREFIX) {
+        if plugin_message.channel == BRAND_CHANNEL {
             debug!("Got a client brand");
-            let mut brand_slice = plugin_message.data;
-            match brand_slice.get_str_bounded_borrowed(256) {
-                Ok(brand) => self.brand = Some(brand.to_string()),
-                Err(e) => self.kick(TextComponent::text(e.to_string())).await,
+            match read_brand(plugin_message.data, self.brand.as_deref()) {
+                Ok(brand) => self.brand = Some(brand),
+                Err(e) => self.kick(TextComponent::text(e)).await,
             }
         } else if plugin_message.channel == MOD_LIST_CHANNEL {
             let appended = ModListPayload::read(plugin_message.data)

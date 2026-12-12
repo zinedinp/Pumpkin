@@ -7,6 +7,9 @@ use std::{
     thread::{self, Thread},
 };
 
+use std::sync::{Arc, Weak};
+
+use arc_swap::ArcSwapOption;
 use pumpkin_util::text::{
     TextComponent,
     color::{Color, NamedColor},
@@ -18,6 +21,35 @@ use time::OffsetDateTime;
 use tracing::error;
 
 pub const BYTES_PER_MEBIBYTE: u64 = 1024 * 1024;
+
+/// The running server, for the report's `All players`. Weak, so a stopped server goes away.
+static SERVER: ArcSwapOption<Weak<crate::server::Server>> = ArcSwapOption::const_empty();
+
+/// Makes `server` the one crash reports describe.
+pub fn watch(server: &Arc<crate::server::Server>) {
+    SERVER.store(Some(Arc::new(Arc::downgrade(server))));
+}
+
+/// `MinecraftServer.fillSystemReport`'s `All players` of the watched server.
+///
+/// The count, the most, and each player's [`crate::entity::player::Player::debug_info`]. None
+/// without a running server. Takes no lock, so it is safe in the panic hook.
+#[must_use]
+pub fn all_players() -> Option<String> {
+    let server = SERVER.load().as_ref()?.upgrade()?;
+    Some(players_line(&server))
+}
+
+fn players_line(server: &crate::server::Server) -> String {
+    let players = server.get_all_players();
+    let lines: Vec<String> = players.iter().map(|p| p.debug_info(true)).collect();
+    format!(
+        "{} / {}; {}",
+        players.len(),
+        server.max_players(),
+        lines.join(", ")
+    )
+}
 
 /// Writes to a string which cannot fail.
 macro_rules! writeln_output {
@@ -200,6 +232,9 @@ impl CrashReport {
             Self::get_pumpkin_version()
         );
         writeln_output!(&mut output, "Minecraft Version: {}", CURRENT_MC_VERSION);
+        if let Some(players) = all_players() {
+            writeln_output!(&mut output, "All players: {}", players);
+        }
         writeln_output!(
             &mut output,
             "Server compiled with Rust {}",
@@ -356,5 +391,108 @@ impl CrashReport {
             FullBacktrace::Captured => &self.captured_backtrace,
             FullBacktrace::ForceCaptured(backtrace) => backtrace,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use arc_swap::ArcSwap;
+    use pumpkin_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig};
+    use pumpkin_protocol::java::server::config::ModListPayload;
+    use pumpkin_util::{GameMode, identifier::Identifier};
+    use uuid::Uuid;
+
+    use crate::{
+        data::VanillaData,
+        entity::player::Player,
+        net::{
+            ClientPlatform, GameProfile, PacketRateLimiter, PlayerConfig,
+            java::{JavaClient, pending::PendingConnection},
+        },
+        server::Server,
+    };
+
+    /// `ServerPlayer.debugInfo` with what the client reported, and `All players` around it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_player_s_report_line_carries_what_its_client_reported()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let basic = BasicConfiguration {
+            default_level_name: directory
+                .path()
+                .join("world")
+                .to_string_lossy()
+                .into_owned(),
+            allow_nether: false,
+            allow_end: false,
+            ..Default::default()
+        };
+        let mut advanced = AdvancedConfiguration::default();
+        advanced.networking.bedrock.online_mode = false;
+        let server = Server::new(
+            basic,
+            advanced,
+            TelemetryConfig::default(),
+            VanillaData::default(),
+            vec![],
+        )
+        .await?;
+        assert_eq!(
+            super::players_line(&server),
+            format!("0 / {}; ", server.max_players())
+        );
+
+        let world = server.worlds.load().first().cloned().ok_or("No world")?;
+        let (transport, _peer) = tokio::io::duplex(65536);
+        let (read, write) = tokio::io::split(transport);
+        let mut pending = PendingConnection::from_transport(
+            Box::new(read),
+            Box::new(write),
+            "127.0.0.1:25565".parse()?,
+            0,
+            PacketRateLimiter::new(false, 0.0, 0.0),
+            Arc::downgrade(&server),
+        );
+        pending.brand = Some("melon".to_owned());
+        pending.debug_info.append_mod_info(ModListPayload {
+            entries: [("melon:melon", "0.15.1"), ("melon:bei", "1.4.0")]
+                .into_iter()
+                .map(|(id, version)| {
+                    let properties = [(Identifier::parse("melon:version")?, version.to_owned())];
+                    Ok((Identifier::parse(id)?, properties.into_iter().collect()))
+                })
+                .collect::<Result<_, pumpkin_util::identifier::IdentifierError>>()?,
+        })?;
+        let profile = GameProfile {
+            id: Uuid::new_v4(),
+            name: "Reporter".into(),
+            properties: ArcSwap::from_pointee(vec![]),
+            profile_actions: None,
+        };
+        let client = JavaClient::from_pending(pending, profile.clone(), PlayerConfig::default());
+        let player = Player::new(
+            Arc::new(ClientPlatform::Java(client)),
+            profile,
+            PlayerConfig::default(),
+            &world,
+            GameMode::Creative,
+        );
+        let line = player.debug_info(false);
+        assert!(
+            line.starts_with(&format!(
+                "ServerPlayer{{name=Reporter, id={}, pos=[",
+                player.entity_id()
+            )),
+            "{line}"
+        );
+        assert!(
+            line.ends_with("mode=CREATIVE, permission=none, debug=melon(2 mods)}"),
+            "{line}"
+        );
+        assert!(player.debug_info(true).contains(", level=ServerLevel["));
+        server.stop();
+        Ok(())
     }
 }

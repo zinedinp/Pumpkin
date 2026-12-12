@@ -873,11 +873,18 @@ impl JavaClient {
             .collect()
     }
 
-    /// `ServerCommonPacketListenerImpl.debugInfo().print()`: `brand(N mods)`, or `none`.
+    /// `ServerCommonPacketListenerImpl.debugInfo().print()`: `brand(N mods)`, or `none`. Never
+    /// waits: a crash report may ask while the list is being added to, and gets `<busy>` then.
     #[must_use]
     pub fn debug_info(&self) -> String {
         let brand = self.brand.load();
-        self.lock_debug_info().print(brand.as_deref())
+        match self.debug_info.try_lock() {
+            Ok(info) => info.print(brand.as_deref()),
+            Err(std::sync::TryLockError::Poisoned(info)) => {
+                info.into_inner().print(brand.as_deref())
+            }
+            Err(std::sync::TryLockError::WouldBlock) => "<busy>".to_owned(),
+        }
     }
 
     pub async fn kick(&self, reason: TextComponent) {
@@ -1457,12 +1464,11 @@ impl JavaClient {
                     self.lock_debug_info()
                         .append_mod_info(list)
                         .map_err(pumpkin_protocol::ser::ReadingError::Message)?;
-                } else if channel_str == "minecraft:brand" {
-                    use pumpkin_protocol::ser::NetworkReadSliceExt;
-                    let mut brand_slice = payload.data;
-                    if let Ok(brand) = brand_slice.get_str_bounded_borrowed(256) {
-                        self.brand.store(Arc::new(Some(brand.to_string())));
-                    }
+                } else if channel_str == debug_info::BRAND_CHANNEL {
+                    let before = self.brand.load();
+                    let brand = debug_info::read_brand(payload.data, before.as_deref())
+                        .map_err(pumpkin_protocol::ser::ReadingError::Message)?;
+                    self.brand.store(Arc::new(Some(brand)));
                 }
             }
             id if id == SRecipeBookChangeSettings::to_id(version) => {

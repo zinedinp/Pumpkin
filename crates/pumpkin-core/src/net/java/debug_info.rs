@@ -3,6 +3,22 @@ use std::collections::BTreeMap;
 use pumpkin_protocol::java::server::config::{ModListPayload, ModProperties};
 use pumpkin_util::identifier::Identifier;
 
+/// The custom payload channel of the client's brand (`BrandPayload`).
+pub const BRAND_CHANNEL: &str = "minecraft:brand";
+
+/// `BrandPayload` read and `ClientDebugInfo.setBrand`: a client names its brand once.
+///
+/// # Errors
+/// When `data` is no string of at most 32767 characters or the brand came before; vanilla
+/// disconnects the client then.
+pub fn read_brand(mut data: &[u8], before: Option<&str>) -> Result<String, String> {
+    use pumpkin_protocol::ser::NetworkReadExt;
+    if let Some(before) = before {
+        return Err(format!("Brand already set to {before}"));
+    }
+    data.get_str().map(String::from).map_err(|e| e.to_string())
+}
+
 /// `ClientDebugInfo`: what a client reported about its mods in `minecraft:mod_list`, for
 /// reports. The brand stays in [`super::JavaClient::brand`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -98,6 +114,18 @@ mod tests {
         .unwrap();
         assert_eq!(info.print(Some("melon")), "melon(2 mods)");
         assert_eq!(info.print(None), "<unknown>(2 mods)");
+    }
+
+    #[test]
+    fn the_brand_comes_once() {
+        let mut data = Vec::new();
+        pumpkin_protocol::ser::NetworkWriteExt::write_string(&mut data, "melon").unwrap();
+        assert_eq!(read_brand(&data, None).unwrap(), "melon");
+        assert_eq!(
+            read_brand(&data, Some("vanilla")).unwrap_err(),
+            "Brand already set to vanilla"
+        );
+        assert!(read_brand(&[5, b'a'], None).is_err(), "cut short");
     }
 
     #[test]

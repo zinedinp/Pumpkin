@@ -4415,6 +4415,40 @@ impl Player {
         self.living_entity.entity.pos.load()
     }
 
+    /// `ServerPlayer.debugInfo`: the player's line in a report, as in the crash report's
+    /// `All players`. `debug` is what the client reported (`ClientDebugInfo.print`).
+    #[must_use]
+    pub fn debug_info(&self, include_level: bool) -> String {
+        use std::fmt::Write as _;
+        let pos = self.position();
+        let permission = match self.permission_lvl.load() {
+            PermissionLvl::Four => "owner",
+            PermissionLvl::Three => "admin",
+            PermissionLvl::Two => "gamemaster",
+            PermissionLvl::One => "moderator",
+            PermissionLvl::Zero => "none",
+        };
+        let mut line = format!(
+            "ServerPlayer{{name={}, id={}, pos=[{:.2},{:.2},{:.2}], mode={}, permission={permission}",
+            self.gameprofile.name,
+            self.entity_id(),
+            pos.x,
+            pos.y,
+            pos.z,
+            self.gamemode.load().name().to_uppercase(),
+        );
+        if include_level {
+            let level = self.world().level_info.load().level_name.clone();
+            let _ = write!(line, ", level=ServerLevel[{level}]");
+        }
+        let debug = match self.client.as_ref() {
+            ClientPlatform::Java(client) => client.debug_info(),
+            ClientPlatform::Bedrock(_) | ClientPlatform::SimulatedPlayer(_) => "none".to_owned(),
+        };
+        let _ = write!(line, ", debug={debug}}}");
+        line
+    }
+
     pub fn eye_position(&self) -> Vector3<f64> {
         let eye_height = self.living_entity.entity.get_eye_height();
         Vector3::new(
