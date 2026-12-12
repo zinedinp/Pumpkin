@@ -157,10 +157,11 @@ fn members(interned: &mut HashSet<&'static [u16]>, ids: Vec<u16>) -> Members {
 /// Binds the pending changes, unless another thread just did.
 fn bind() {
     let mut guard = pending();
-    if !DIRTY.swap(false, Ordering::AcqRel) {
+    if !DIRTY.load(Ordering::Acquire) {
         return;
     }
     let Some(pending) = guard.as_mut() else {
+        DIRTY.store(false, Ordering::Release);
         return;
     };
     let mut bound = Bound {
@@ -185,6 +186,8 @@ fn bind() {
         }
     }
     BOUND.store(Some(Arc::new(bound)));
+    // Cleared only once the snapshot is out: a reader that sees it clear reads this one.
+    DIRTY.store(false, Ordering::Release);
 }
 
 /// Runs `read` on the bound snapshot, binding first when changes wait.

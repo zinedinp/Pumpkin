@@ -237,7 +237,7 @@ mod tests {
     fn compacted_sky_goes_out_as_arrays() {
         let chunk = uniform_chunk(15, 0);
         let sections = chunk.section.count;
-        let data = light_data_from_chunk(&chunk, JavaMinecraftVersion::V_26_3).unwrap();
+        let data = light_data_from_chunk(&chunk, JavaMinecraftVersion::V_26_4).unwrap();
 
         // Sections are bits 1..=sections; 0 and sections + 1 are the
         // padding below and above the world.

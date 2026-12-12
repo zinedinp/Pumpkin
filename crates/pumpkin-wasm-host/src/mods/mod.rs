@@ -10,7 +10,7 @@
 use std::any::Any;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use crate::mod_api::module::{
     self as mod_module, PLUGIN_WORLD, ServerModule, instantiate_component, prepare_component,
@@ -43,6 +43,8 @@ mod tests;
 /// Runs the zip mods' server modules; see the [module docs](self).
 pub struct WasmModHost {
     config: ModsConfig,
+    /// How `prepare` went: it registers once, however often it is called.
+    prepare_result: OnceLock<Result<(), String>>,
     /// What `prepare` made, until `start` runs it.
     prepared: Mutex<Vec<PreparedMod>>,
     /// The mods and ids a joining client must share, from `prepare`.
@@ -91,6 +93,7 @@ impl WasmModHost {
     pub fn new(legacy_sync_reentry: LegacySyncReentry, config: ModsConfig) -> Self {
         Self {
             config,
+            prepare_result: OnceLock::new(),
             prepared: Mutex::new(Vec::new()),
             hello: Mutex::default(),
             channels: Arc::default(),
@@ -425,8 +428,6 @@ impl Setup {
         let engine = Engine::new(&config)?;
         spawn_epoch_ticker(&engine)?;
         let mut linker = Linker::new(&engine);
-        wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
-        wasmtime_wasi_http::p2::add_only_http_to_linker_async(&mut linker)?;
         wasmtime_wasi::p3::add_to_linker(&mut linker)?;
         wasmtime_wasi_http::p3::add_to_linker(&mut linker)?;
         crate::mod_api::add_to_linker(&mut linker)?;
@@ -534,8 +535,8 @@ async fn stop_module(server: &Arc<Server>, channels: &Channels, running: &Runnin
     }
 }
 
-impl ModHost for WasmModHost {
-    fn prepare(&self) -> Result<(), String> {
+impl WasmModHost {
+    fn prepare_once(&self) -> Result<(), String> {
         let mods = match pumpkin_mod::prepare_server(&self.config) {
             Ok(mods) => mods,
             Err(error @ ModError::Dependencies(_)) => return Err(error.to_string()),
@@ -557,6 +558,14 @@ impl ModHost for WasmModHost {
         *self.hello.lock().unwrap_or_else(PoisonError::into_inner) = hello;
         *self.prepared.lock().unwrap_or_else(PoisonError::into_inner) = mods;
         Ok(())
+    }
+}
+
+impl ModHost for WasmModHost {
+    fn prepare(&self) -> Result<(), String> {
+        self.prepare_result
+            .get_or_init(|| self.prepare_once())
+            .clone()
     }
 
     fn login_query(&self) -> Option<LoginQuery> {

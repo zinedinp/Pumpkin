@@ -1161,8 +1161,7 @@ impl ClientPacket for CUpdateRecipeSets<'_> {
     }
 }
 
-/// A recipe whose `RecipeDisplay` alone is sent: the ghost of
-/// [`super::CPlaceGhostRecipeDisplay`].
+/// A recipe whose `RecipeDisplay` alone is sent, as the ghost in the crafting grid.
 #[derive(Clone, Copy)]
 pub enum GhostRecipe<'a> {
     Crafting(&'a CraftingRecipeTypes),
@@ -1237,7 +1236,7 @@ mod tests {
 
     #[test]
     fn recipe_sets_hold_furnace_inputs_and_stonecutter_recipes() {
-        let version = JavaMinecraftVersion::V_26_3;
+        let version = JavaMinecraftVersion::V_26_4;
         let packet = CUpdateRecipeSets {
             dynamic_recipes: &[],
         };
@@ -1267,7 +1266,7 @@ mod tests {
             .iter()
             .find(|r| matches!(r, CraftingRecipeTypes::CraftingShaped { .. }))
             .unwrap();
-        let version = JavaMinecraftVersion::V_26_3;
+        let version = JavaMinecraftVersion::V_26_4;
         let mut ghost = Vec::new();
         write_recipe_display(&mut ghost, version, GhostRecipe::Crafting(recipe)).unwrap();
         let mut entry = Vec::new();
@@ -1302,7 +1301,7 @@ mod tests {
             count: 1,
             components: &[],
         };
-        for version in [JavaMinecraftVersion::V_1_21_2, JavaMinecraftVersion::V_26_3] {
+        for version in [JavaMinecraftVersion::V_1_21_2, JavaMinecraftVersion::V_26_4] {
             let mut bytes = Vec::new();
             write_result_slot_display(&mut bytes, &result, version).unwrap();
             assert_eq!(bytes, [SLOT_DISPLAY_EMPTY as u8]);
@@ -1312,7 +1311,7 @@ mod tests {
     #[test]
     fn vanilla_recipes_serialize_for_every_recipe_book_version() {
         let packet = CRecipeBookAdd::new(true, &[]);
-        for version in [JavaMinecraftVersion::V_1_21_2, JavaMinecraftVersion::V_26_3] {
+        for version in [JavaMinecraftVersion::V_1_21_2, JavaMinecraftVersion::V_26_4] {
             packet.write_packet_data(Vec::new(), &version).unwrap();
         }
     }

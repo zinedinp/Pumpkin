@@ -19,7 +19,9 @@ pub struct LoginQuery {
 /// as `pumpkin-wasm-host`'s) knows what a mod is.
 pub trait ModHost: Send + Sync {
     /// Prepares the mods and registers their blocks and items, before the worlds load (chunks
-    /// hold mod block ids). Blocking. An error stops the server's start.
+    /// hold mod block ids). Blocking. An error stops the server's start. Runs once: a host
+    /// may prepare before [`crate::PumpkinServer::new`] (to upgrade a world with the mods'
+    /// blocks known), and later calls give the first result.
     fn prepare(&self) -> Result<(), String>;
 
     /// Starts the prepared mods' modules, once, after the plugins loaded.

@@ -32,6 +32,9 @@ use super::{
 };
 pub mod anvil;
 mod extra_ids;
+/// Upstream PR #4907 (open): reads `.pump` chunks of older versions. Drop our copy with
+/// the upstream merge that brings it.
+pub mod legacy;
 pub mod linear;
 pub mod pump;
 mod zstd;
@@ -592,6 +595,7 @@ impl ChunkData {
         let status = match status_str {
             "minecraft:structure_starts" => ChunkStatus::StructureStarts,
             "minecraft:structure_references" => ChunkStatus::StructureReferences,
+            "minecraft:noise_biomes" => ChunkStatus::NoiseBiomes,
             "minecraft:biomes" => ChunkStatus::Biomes,
             "minecraft:terrain" | "minecraft:noise" | "minecraft:surface" | "minecraft:carvers" => {
                 ChunkStatus::Terrain
@@ -699,6 +703,7 @@ impl ChunkData {
             ChunkStatus::Empty => "minecraft:empty",
             ChunkStatus::StructureStarts => "minecraft:structure_starts",
             ChunkStatus::StructureReferences => "minecraft:structure_references",
+            ChunkStatus::NoiseBiomes => "minecraft:noise_biomes",
             ChunkStatus::Biomes => "minecraft:biomes",
             ChunkStatus::Terrain => "minecraft:terrain",
             ChunkStatus::Features => "minecraft:features",
@@ -951,6 +956,8 @@ impl ChunkData {
             ChunkStatus::Light => 7,
             ChunkStatus::Spawn => 8,
             ChunkStatus::Full => 9,
+            // Appended so existing files keep their ids.
+            ChunkStatus::NoiseBiomes => 10,
         };
 
         let mut out = Vec::with_capacity(16 * 1024);
@@ -1071,7 +1078,8 @@ impl ChunkData {
             )));
         }
 
-        let _data_version = buf.get_i32();
+        // Upstream PR #4907: vanilla ids of an older DataVersion are remapped.
+        let legacy = legacy::remap_for(buf.get_i32());
         let x_pos = buf.get_i32();
         let z_pos = buf.get_i32();
         if x_pos != position.x || z_pos != position.y {
@@ -1090,6 +1098,7 @@ impl ChunkData {
             1 => ChunkStatus::StructureStarts,
             2 => ChunkStatus::StructureReferences,
             3 => ChunkStatus::Biomes,
+            10 => ChunkStatus::NoiseBiomes,
             4 => ChunkStatus::Terrain,
             5 => ChunkStatus::Features,
             6 => ChunkStatus::InitializeLight,
@@ -1124,9 +1133,9 @@ impl ChunkData {
         };
 
         let remap = if flags & extra_ids::FLAG != 0 {
-            extra_ids::Remap::read(&mut buf)?
+            extra_ids::Remap::read(&mut buf, legacy)?
         } else {
-            extra_ids::Remap::default()
+            extra_ids::Remap::new(legacy)
         };
 
         if buf.remaining() < 2 {
@@ -1150,7 +1159,7 @@ impl ChunkData {
             block_palettes.push(BlockPalette::read_pump_binary(&mut buf, |raw| {
                 remap.state(raw)
             })?);
-            biome_palettes.push(BiomePalette::read_pump_binary(&mut buf)?);
+            biome_palettes.push(BiomePalette::read_pump_binary(&mut buf, legacy)?);
 
             if !buf.has_remaining() {
                 return Err(ChunkParsingError::ErrorDeserializingChunk(
@@ -1243,6 +1252,7 @@ impl ChunkData {
             let delay = buf.get_u8();
             let priority = i32::from(buf.get_i8());
             let raw_id = buf.get_u16();
+            let raw_id = legacy.map_or(raw_id, |legacy| legacy.fluid(raw_id));
             if let Ok(priority) = TickPriority::try_from(priority)
                 && let Some(fluid) = Fluid::from_id(raw_id)
             {
