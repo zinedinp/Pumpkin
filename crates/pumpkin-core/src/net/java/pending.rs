@@ -18,9 +18,9 @@ use pumpkin_protocol::{
         packet_decoder::TCPNetworkDecoder,
         packet_encoder::TCPNetworkEncoder,
         server::config::{
-            SAcceptCodeOfConduct, SAcknowledgeFinishConfig, SClientInformationConfig,
-            SConfigCookieResponse, SConfigPong, SConfigResourcePack, SKeepAlive, SKnownPacks,
-            SPluginMessage,
+            MOD_LIST_CHANNEL, ModListPayload, SAcceptCodeOfConduct, SAcknowledgeFinishConfig,
+            SClientInformationConfig, SConfigCookieResponse, SConfigPong, SConfigResourcePack,
+            SKeepAlive, SKnownPacks, SPluginMessage,
         },
     },
     packet::MultiVersionJavaPacket,
@@ -73,6 +73,8 @@ pub struct PendingConnection {
     pub gameprofile: Option<GameProfile>,
     pub config: Option<PlayerConfig>,
     pub brand: Option<String>,
+    /// The mods the client reported in `minecraft:mod_list`.
+    pub debug_info: super::debug_info::ClientDebugInfo,
     pub packet_limiter: PacketRateLimiter,
     pub verify_token: Option<[u8; 4]>,
     pub session_key_exchange: Option<SessionKeyExchange>,
@@ -140,6 +142,7 @@ impl PendingConnection {
             gameprofile: None,
             config: None,
             brand: None,
+            debug_info: super::debug_info::ClientDebugInfo::default(),
             packet_limiter,
             login_started: false,
             login_success_sent: false,
@@ -727,6 +730,13 @@ impl PendingConnection {
             match brand_slice.get_str_bounded_borrowed(256) {
                 Ok(brand) => self.brand = Some(brand.to_string()),
                 Err(e) => self.kick(TextComponent::text(e.to_string())).await,
+            }
+        } else if plugin_message.channel == MOD_LIST_CHANNEL {
+            let appended = ModListPayload::read(plugin_message.data)
+                .map_err(|e| e.to_string())
+                .and_then(|list| self.debug_info.append_mod_info(list));
+            if let Err(e) = appended {
+                self.kick(TextComponent::text(e)).await;
             }
         }
     }

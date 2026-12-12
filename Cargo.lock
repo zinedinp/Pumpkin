@@ -3307,7 +3307,6 @@ dependencies = [
 [[package]]
 name = "pumpkin-mod"
 version = "0.4.0+26.3-26.70"
-source = "git+https://github.com/zinedinp/pumpkin-mod?branch=main#2c8793364e8f85c0abdbed5c41fb50b1cc370eef"
 dependencies = [
  "flate2",
  "hex",
@@ -3326,7 +3325,6 @@ dependencies = [
 [[package]]
 name = "pumpkin-mod-native"
 version = "0.1.0"
-source = "git+https://github.com/zinedinp/pumpkin-mod?branch=main#2c8793364e8f85c0abdbed5c41fb50b1cc370eef"
 dependencies = [
  "object 0.40.0",
  "pumpkin-mod-native-macro",
@@ -3336,7 +3334,6 @@ dependencies = [
 [[package]]
 name = "pumpkin-mod-native-macro"
 version = "0.1.0"
-source = "git+https://github.com/zinedinp/pumpkin-mod?branch=main#2c8793364e8f85c0abdbed5c41fb50b1cc370eef"
 dependencies = [
  "anyhow",
  "heck",

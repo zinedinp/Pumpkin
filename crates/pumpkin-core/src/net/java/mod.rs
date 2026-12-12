@@ -60,6 +60,7 @@ pub type JavaReadHalf = Box<dyn AsyncRead + Send + Sync + Unpin>;
 pub type JavaWriteHalf = Box<dyn AsyncWrite + Send + Sync + Unpin>;
 
 pub mod chunk_data;
+pub mod debug_info;
 pub mod handshake;
 pub mod login;
 mod outgoing;
@@ -159,6 +160,8 @@ pub struct JavaClient {
     pub address: SocketAddr,
     /// The client's brand or modpack information. Lock-free `ArcSwap`.
     pub brand: ArcSwap<Option<String>>,
+    /// The mods the client reported in `minecraft:mod_list`.
+    pub debug_info: std::sync::Mutex<debug_info::ClientDebugInfo>,
     /// Associated player reference. Lock-free `ArcSwap`.
     pub player: ArcSwap<Option<Arc<Player>>>,
     /// A collection of tasks associated with this client. The tasks await completion when removing the client.
@@ -241,6 +244,7 @@ impl JavaClient {
             network_writer: std::sync::Mutex::new(Some(pending.network_writer)),
             network_reader: std::sync::Mutex::new(Some(pending.network_reader)),
             brand: ArcSwap::from_pointee(pending.brand),
+            debug_info: std::sync::Mutex::new(pending.debug_info),
             player: ArcSwap::from_pointee(None),
             wait_for_keep_alive: AtomicBool::new(false),
             received_movement_this_tick: AtomicBool::new(false),
@@ -849,6 +853,33 @@ impl JavaClient {
         self.close();
     }
 
+    fn lock_debug_info(&self) -> std::sync::MutexGuard<'_, debug_info::ClientDebugInfo> {
+        self.debug_info
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The mods the client reported in `minecraft:mod_list`, with their properties.
+    #[must_use]
+    pub fn reported_mods(
+        &self,
+    ) -> Vec<(
+        pumpkin_util::identifier::Identifier,
+        pumpkin_protocol::java::server::config::ModProperties,
+    )> {
+        self.lock_debug_info()
+            .mods()
+            .map(|(id, properties)| (id.clone(), properties.clone()))
+            .collect()
+    }
+
+    /// `ServerCommonPacketListenerImpl.debugInfo().print()`: `brand(N mods)`, or `none`.
+    #[must_use]
+    pub fn debug_info(&self) -> String {
+        let brand = self.brand.load();
+        self.lock_debug_info().print(brand.as_deref())
+    }
+
     pub async fn kick(&self, reason: TextComponent) {
         self.kick_explicit(&reason, true).await;
     }
@@ -1420,6 +1451,12 @@ impl JavaClient {
                             unreg_event = server.plugin_manager.fire_blocking(server, unreg_event);
                         }
                     }
+                } else if channel_str == pumpkin_protocol::java::server::config::MOD_LIST_CHANNEL {
+                    let list =
+                        pumpkin_protocol::java::server::config::ModListPayload::read(payload.data)?;
+                    self.lock_debug_info()
+                        .append_mod_info(list)
+                        .map_err(pumpkin_protocol::ser::ReadingError::Message)?;
                 } else if channel_str == "minecraft:brand" {
                     use pumpkin_protocol::ser::NetworkReadSliceExt;
                     let mut brand_slice = payload.data;
