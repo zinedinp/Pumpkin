@@ -58,6 +58,9 @@ impl CommandExecutor for SetIntExecutor {
         }
 
         context.server().level_info.store(Arc::new(new_info));
+        context
+            .server()
+            .on_game_rule_changed(&self.0, &GameRuleValue::Int(arg_value));
 
         let value_component = TextComponent::text(arg_value.to_string());
         context.source.send_feedback(
@@ -88,6 +91,9 @@ impl CommandExecutor for SetBoolExecutor {
         }
 
         context.server().level_info.store(Arc::new(new_info));
+        context
+            .server()
+            .on_game_rule_changed(&self.0, &GameRuleValue::Bool(arg_value));
 
         if self.0 == GameRule::SpectatorsGenerateChunks {
             let server = context.server();

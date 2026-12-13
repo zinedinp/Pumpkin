@@ -1320,6 +1320,15 @@ impl World {
             return false;
         }
         let mut new_info = (**current_info).clone();
+        let changed = match (current_info.game_rules.get(rule), &value) {
+            (GameRuleValue::Int(old), GameRuleValue::Int(new)) => old != new,
+            (GameRuleValue::Bool(old), GameRuleValue::Bool(new)) => old != new,
+            _ => false,
+        };
+        let told = match &value {
+            GameRuleValue::Int(v) => GameRuleValue::Int(*v),
+            GameRuleValue::Bool(v) => GameRuleValue::Bool(*v),
+        };
         match (new_info.game_rules.get_mut(rule), value) {
             (GameRuleValue::Int(target), GameRuleValue::Int(val)) => {
                 if rule
@@ -1337,6 +1346,10 @@ impl World {
             _ => return false,
         }
         self.level_info.store(Arc::new(new_info));
+        // The worlds share the rules: only the first to change one tells the players.
+        if changed && let Some(server) = self.server.upgrade() {
+            server.on_game_rule_changed(rule, &told);
+        }
         if *rule == GameRule::AdvanceTime {
             let level_time = self
                 .level_time
@@ -4345,7 +4358,8 @@ impl World {
                     .get()
                     .into(), // TODO: sim view dinstance
                 false,
-                true,
+                // `PlayerList.placeNewPlayer`: `!immediate_respawn`.
+                !self.level_info.load().game_rules.immediate_respawn,
                 false,
                 PlayerSpawnData::new(
                     self.dimension.clone(),

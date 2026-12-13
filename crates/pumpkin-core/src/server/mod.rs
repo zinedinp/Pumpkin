@@ -25,6 +25,7 @@ use connection_cache::{CachedBranding, CachedStatus};
 use key_store::KeyStore;
 use pumpkin_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig};
 use pumpkin_data::dimension::Dimension;
+use pumpkin_data::game_rules::{GameRule, GameRuleValue};
 use pumpkin_util::permission::PermissionManager;
 use pumpkin_util::text::color::NamedColor;
 use pumpkin_world::generation::generator::GeneratorInit;
@@ -33,7 +34,7 @@ use pumpkin_world::world::WorldPortalExt;
 use tracing::{debug, error, info, warn};
 
 use pumpkin_protocol::java::client::login::CEncryptionRequest;
-use pumpkin_protocol::java::client::play::{CChangeDifficulty, CTabList};
+use pumpkin_protocol::java::client::play::{CChangeDifficulty, CGameEvent, CTabList, GameEvent};
 use pumpkin_protocol::{ClientPacket, java::client::config::CPluginMessage};
 use pumpkin_util::math::vector3::Vector3;
 use pumpkin_util::text::TextComponent;
@@ -1185,6 +1186,17 @@ impl Server {
     pub fn broadcast_packet_all<P: ClientPacket>(&self, packet: &P) {
         for world in self.worlds.load().iter() {
             world.broadcast_packet_all(packet);
+        }
+    }
+
+    /// Vanilla `MinecraftServer.onGameRuleChanged`: what the players are told of a changed rule.
+    pub fn on_game_rule_changed(&self, rule: &GameRule, value: &GameRuleValue<i64, bool>) {
+        if *rule == GameRule::ImmediateRespawn
+            && let GameRuleValue::Bool(on) = value
+        {
+            // `IMMEDIATE_RESPAWN`: 1 turns the death screen off.
+            let value = if *on { 1.0 } else { 0.0 };
+            self.broadcast_packet_all(&CGameEvent::new(GameEvent::EnabledRespawnScreen, value));
         }
     }
 
