@@ -146,7 +146,7 @@ use pumpkin_protocol::{
     },
 };
 use pumpkin_protocol::{
-    codec::item_stack_seralizer::ItemStackSerializer,
+    codec::item_stack_seralizer::{ItemStackSerializer, ItemStackTemplateSerializer},
     java::client::play::{
         CBlockEvent, CParticle, CRemoveMobEffect, CSetEquipment, CUpdateMobEffect,
     },
@@ -1756,7 +1756,8 @@ impl World {
         stack: &ItemStack,
     ) {
         let mut data = Vec::new();
-        if ItemStackSerializer::from(stack.clone())
+        // `ItemParticleOption` carries an `ItemStackTemplate`: the item before its count.
+        if ItemStackTemplateSerializer(std::borrow::Cow::Borrowed(stack))
             .write(&mut data)
             .is_err()
         {
