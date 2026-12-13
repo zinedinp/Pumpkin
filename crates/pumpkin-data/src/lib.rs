@@ -295,6 +295,11 @@ pub mod tag;
 #[path = "generated/noise_router.rs"]
 pub mod noise_router;
 
+#[cfg(feature = "noise_router")]
+#[rustfmt::skip]
+#[path = "generated/density_function.rs"]
+pub mod density_function;
+
 
 #[cfg(feature = "flower_pot")]
 #[rustfmt::skip]

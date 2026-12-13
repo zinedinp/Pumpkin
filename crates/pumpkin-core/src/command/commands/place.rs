@@ -205,6 +205,7 @@ impl CommandExecutor for PlaceJigsawExecutor {
             let settings = NoiseSettings::from_dimension(world_gen.dimension());
             let mut structure_context = StructureGeneratorContext {
                 seed: seed as i64,
+                random_config: world_gen.random_config(),
                 chunk_x: 0,
                 chunk_z: 0,
                 random,
@@ -316,6 +317,7 @@ impl CommandExecutor for PlaceStructureExecutor {
                 let position = JigsawPlacement::add_pieces(
                     &mut StructureGeneratorContext {
                         seed: seed as i64,
+                        random_config: world_gen.random_config(),
                         chunk_x: block_pos.0.x >> 4,
                         chunk_z: block_pos.0.z >> 4,
                         random,
@@ -368,6 +370,7 @@ impl CommandExecutor for PlaceStructureExecutor {
                     structure,
                     StructureGeneratorContext {
                         seed: seed as i64,
+                        random_config: world_gen.random_config(),
                         chunk_x: block_pos.0.x >> 4,
                         chunk_z: block_pos.0.z >> 4,
                         random,

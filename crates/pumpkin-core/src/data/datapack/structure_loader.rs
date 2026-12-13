@@ -72,70 +72,11 @@ fn visit_structure_dir(dir: &Path, namespace: &str, prefix: &str, count: &mut us
 /// Registers them into [`pumpkin_world::generation::structure::structures::jigsaw::register_dynamic_template_pool_json`].
 #[must_use]
 pub fn load_template_pools_from_dir(namespace: &str, template_pool_dir: &Path) -> usize {
-    let mut count = 0;
-    visit_template_pool_dir(template_pool_dir, namespace, "", &mut count);
-    count
-}
-
-fn visit_template_pool_dir(dir: &Path, namespace: &str, prefix: &str, count: &mut usize) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(file_name) = entry.file_name().into_string() else {
-            continue;
-        };
-
-        if is_real_dir(&entry) {
-            let next_prefix = if prefix.is_empty() {
-                file_name
-            } else {
-                format!("{prefix}/{file_name}")
-            };
-            visit_template_pool_dir(&path, namespace, &next_prefix, count);
-            continue;
-        }
-
-        if !path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
-        {
-            continue;
-        }
-
-        let Some(stem) = path.file_stem() else {
-            continue;
-        };
-        let stem = stem.to_string_lossy();
-        let pool_name = if prefix.is_empty() {
-            stem.to_string()
-        } else {
-            format!("{prefix}/{stem}")
-        };
-
-        let resource_id = format!("{namespace}:{pool_name}");
-        match super::read_json_file(&path) {
-            Ok(json_content) => {
-                match pumpkin_world::generation::structure::structures::jigsaw::register_dynamic_template_pool_json(
-                    &resource_id,
-                    &json_content,
-                ) {
-                    Ok(_) => {
-                        *count += 1;
-                    }
-                    Err(e) => {
-                        error!("Failed to parse template pool '{resource_id}' from {path:?}: {e}");
-                    }
-                }
-            }
-            Err(e) => {
-                error!("Failed to read template pool JSON '{resource_id}' from {path:?}: {e}");
-            }
-        }
-    }
+    load_json_dir(template_pool_dir, namespace, "template pool", |id, json| {
+        pumpkin_world::generation::structure::structures::jigsaw::register_dynamic_template_pool_json(id, json)
+            .map(drop)
+            .map_err(|e| e.to_string())
+    })
 }
 
 /// Recursively scans `<namespace_dir>/worldgen/processor_list/` for `.json` processor lists.
@@ -143,12 +84,55 @@ fn visit_template_pool_dir(dir: &Path, namespace: &str, prefix: &str, count: &mu
 /// Registers them into [`pumpkin_world::generation::structure::template::processor::register_dynamic_processor_list`].
 #[must_use]
 pub fn load_processor_lists_from_dir(namespace: &str, processor_list_dir: &Path) -> usize {
+    load_json_dir(
+        processor_list_dir,
+        namespace,
+        "processor list",
+        |id, json| {
+            pumpkin_world::generation::structure::template::processor::register_dynamic_processor_list(id, json)
+            .map(drop)
+            .map_err(|e| e.to_string())
+        },
+    )
+}
+
+/// Recursively scans `<namespace_dir>/worldgen/density_function/` for `.json` density functions,
+/// which structure pool `corner_constraint`s can reference by id.
+#[must_use]
+pub fn load_density_functions_from_dir(namespace: &str, density_function_dir: &Path) -> usize {
+    load_json_dir(
+        density_function_dir,
+        namespace,
+        "density function",
+        |id, json| {
+            let value = serde_json::from_str(json).map_err(|e| e.to_string())?;
+            pumpkin_world::generation::noise::datapack_density::register_datapack_density_function(
+                id, value,
+            );
+            Ok(())
+        },
+    )
+}
+
+fn load_json_dir(
+    dir: &Path,
+    namespace: &str,
+    kind: &str,
+    mut register: impl FnMut(&str, &str) -> Result<(), String>,
+) -> usize {
     let mut count = 0;
-    visit_processor_list_dir(processor_list_dir, namespace, "", &mut count);
+    visit_json_dir(dir, namespace, "", kind, &mut register, &mut count);
     count
 }
 
-fn visit_processor_list_dir(dir: &Path, namespace: &str, prefix: &str, count: &mut usize) {
+fn visit_json_dir(
+    dir: &Path,
+    namespace: &str,
+    prefix: &str,
+    kind: &str,
+    register: &mut impl FnMut(&str, &str) -> Result<(), String>,
+    count: &mut usize,
+) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
@@ -165,7 +149,7 @@ fn visit_processor_list_dir(dir: &Path, namespace: &str, prefix: &str, count: &m
             } else {
                 format!("{prefix}/{file_name}")
             };
-            visit_processor_list_dir(&path, namespace, &next_prefix, count);
+            visit_json_dir(&path, namespace, &next_prefix, kind, register, count);
             continue;
         }
 
@@ -181,37 +165,28 @@ fn visit_processor_list_dir(dir: &Path, namespace: &str, prefix: &str, count: &m
             continue;
         };
         let stem = stem.to_string_lossy();
-        let list_name = if prefix.is_empty() {
+        let name = if prefix.is_empty() {
             stem.to_string()
         } else {
             format!("{prefix}/{stem}")
         };
 
-        let resource_id = format!("{namespace}:{list_name}");
+        let resource_id = format!("{namespace}:{name}");
         match super::read_json_file(&path) {
-            Ok(json_content) => {
-                match pumpkin_world::generation::structure::template::processor::register_dynamic_processor_list(
-                    &resource_id,
-                    &json_content,
-                ) {
-                    Ok(_) => {
-                        *count += 1;
-                    }
-                    Err(e) => {
-                        error!("Failed to parse processor list '{resource_id}' from {path:?}: {e}");
-                    }
-                }
-            }
-            Err(e) => {
-                error!("Failed to read processor list JSON '{resource_id}' from {path:?}: {e}");
-            }
+            Ok(json_content) => match register(&resource_id, &json_content) {
+                Ok(()) => *count += 1,
+                Err(e) => error!("Failed to parse {kind} '{resource_id}' from {path:?}: {e}"),
+            },
+            Err(e) => error!("Failed to read {kind} JSON '{resource_id}' from {path:?}: {e}"),
         }
     }
 }
 
-/// Clears all dynamically registered worldgen structures, template pools, and processor lists.
+/// Clears all dynamically registered worldgen structures, template pools, processor lists and
+/// density functions.
 pub fn clear_dynamic_worldgen_data() {
     pumpkin_world::generation::structure::template::global_cache().clear_dynamic();
+    pumpkin_world::generation::noise::datapack_density::clear_datapack_density_functions();
     pumpkin_world::generation::structure::structures::jigsaw::clear_dynamic_template_pools();
     pumpkin_world::generation::structure::template::processor::clear_dynamic_processors();
 }

@@ -1,4 +1,5 @@
 pub mod aquifer_sampler;
+pub mod datapack_density;
 pub mod ore_sampler;
 pub mod perlin;
 pub mod router;

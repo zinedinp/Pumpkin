@@ -635,6 +635,7 @@ mod tests {
         let position = MansionGenerator
             .get_structure_position(StructureGeneratorContext {
                 seed: seed as i64,
+                random_config: None,
                 chunk_x: 3,
                 chunk_z: -2,
                 random: RandomGenerator::Legacy(LegacyRand::from_seed(seed)),

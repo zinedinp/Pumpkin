@@ -410,6 +410,7 @@ mod tests {
         let mut sampler = RidgeAtCenterSampler { samples: 0 };
         let context = StructureGeneratorContext {
             seed: 42,
+            random_config: None,
             chunk_x: 0,
             chunk_z: 0,
             random: create_chunk_random(42, 0, 0),
@@ -439,6 +440,7 @@ mod tests {
         let mut sampler = RidgeAtCenterSampler { samples: 0 };
         let context = StructureGeneratorContext {
             seed: 42,
+            random_config: None,
             chunk_x: 0,
             chunk_z: 0,
             random: create_chunk_random(42, 0, 0),
@@ -462,6 +464,7 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let context = StructureGeneratorContext {
             seed: 42,
+            random_config: None,
             chunk_x: 0,
             chunk_z: 0,
             random: create_chunk_random(42, 0, 0),

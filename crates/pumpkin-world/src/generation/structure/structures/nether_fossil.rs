@@ -327,6 +327,7 @@ mod tests {
             let mut sampler = MockColumnSampler { ground_y: 60 };
             let context = StructureGeneratorContext {
                 seed,
+                random_config: None,
                 chunk_x: 0,
                 chunk_z: 0,
                 random: crate::generation::structure::structures::create_chunk_random(seed, 0, 0),
@@ -356,6 +357,7 @@ mod tests {
         let mut sampler = MockColumnSampler { ground_y: 20 }; // below sea_level (32)
         let context = StructureGeneratorContext {
             seed: 42,
+            random_config: None,
             chunk_x: 0,
             chunk_z: 0,
             random: crate::generation::structure::structures::create_chunk_random(42, 0, 0),

@@ -1910,6 +1910,7 @@ struct PackContentCounts {
     structures: usize,
     template_pools: usize,
     processor_lists: usize,
+    density_functions: usize,
     dynamic_registries: usize,
     trade_sets: usize,
     trades: usize,
@@ -2017,7 +2018,7 @@ fn load_enabled_packs(
         let (description, pack_format, known_packs) = read_pack_mcmeta(&pack_path);
         let counts = load_pack_contents(&pack_path, acc);
         info!(
-            "Loaded {kind} '{name}': {} recipe(s), {} function(s), {} test instance(s), {} damage type(s), {} int provider(s), {} float provider(s), {} loot table(s), {} structure(s), {} template pool(s), {} processor list(s), {} dynamic registry entry/entries, {} trade set(s), {} trade(s), {} advancement(s), {} predicate(s), {} tag(s)",
+            "Loaded {kind} '{name}': {} recipe(s), {} function(s), {} test instance(s), {} damage type(s), {} int provider(s), {} float provider(s), {} loot table(s), {} structure(s), {} template pool(s), {} processor list(s), {} density function(s), {} dynamic registry entry/entries, {} trade set(s), {} trade(s), {} advancement(s), {} predicate(s), {} tag(s)",
             counts.recipes,
             counts.functions,
             counts.test_instances,
@@ -2028,6 +2029,7 @@ fn load_enabled_packs(
             counts.structures,
             counts.template_pools,
             counts.processor_lists,
+            counts.density_functions,
             counts.dynamic_registries,
             counts.trade_sets,
             counts.trades,
@@ -2230,6 +2232,11 @@ fn load_pack_contents(
                 if proc_dir.is_dir() {
                     counts.processor_lists +=
                         structure_loader::load_processor_lists_from_dir(&namespace, &proc_dir);
+                }
+                let density_dir = worldgen_dir.join("density_function");
+                if density_dir.is_dir() {
+                    counts.density_functions +=
+                        structure_loader::load_density_functions_from_dir(&namespace, &density_dir);
                 }
             }
 

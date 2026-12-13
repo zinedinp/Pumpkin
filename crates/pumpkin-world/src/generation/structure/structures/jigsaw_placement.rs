@@ -1,24 +1,70 @@
 use pumpkin_data::{Mirror, Rotation};
 
-use crate::generation::structure::{
-    piece::StructurePieceType,
-    structures::{HeightSampler, StructureGeneratorContext, StructurePiece, StructurePosition},
+use crate::generation::{
+    GlobalRandomConfig,
+    noise::datapack_density::VerticalAnchors,
+    structure::{
+        piece::StructurePieceType,
+        structures::{HeightSampler, StructureGeneratorContext, StructurePiece, StructurePosition},
+        template::corner_constraint::CornerSampling,
+    },
 };
 use pumpkin_util::math::block_box::BlockBox;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
 use pumpkin_util::random::{RandomGenerator, RandomImpl};
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use super::jigsaw::{
-    JigsawBlock, JigsawJointType, JigsawJunction, JigsawProjection, PoolElementStructurePiece,
-    TemplatePool,
+    JigsawBlock, JigsawJointType, JigsawJunction, JigsawProjection, PoolElement,
+    PoolElementStructurePiece, TemplatePool,
 };
 
 pub struct JigsawPlacement;
+
+/// Checks pool elements against their `corner_constraint` in the structure's world.
+struct CornerCheck<'a> {
+    random_config: Option<&'a GlobalRandomConfig>,
+    seed: i64,
+    /// A level without noise settings gets its random state from the seed, built on first use.
+    seeded: OnceCell<GlobalRandomConfig>,
+    anchors: VerticalAnchors,
+}
+
+impl<'a> CornerCheck<'a> {
+    fn new(context: &StructureGeneratorContext<'a>) -> Self {
+        Self {
+            random_config: context.random_config,
+            seed: context.seed,
+            seeded: OnceCell::new(),
+            anchors: VerticalAnchors {
+                min_y: context.min_y,
+                height: i32::from(context.height),
+                sea_level: context.sea_level,
+            },
+        }
+    }
+
+    fn allows(&self, element: &PoolElement, bounding_box: &BlockBox) -> bool {
+        let Some(constraint) = &element.corner_constraint else {
+            return true;
+        };
+        let random_config = self.random_config.unwrap_or_else(|| {
+            self.seeded
+                .get_or_init(|| GlobalRandomConfig::new(self.seed as u64, false))
+        });
+        constraint.test(
+            bounding_box,
+            CornerSampling {
+                random_config,
+                anchors: self.anchors,
+            },
+        )
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct DimensionPadding {
@@ -288,6 +334,7 @@ impl Placer {
         random: &mut RandomGenerator,
         pool_alias_lookup: &PoolAliasLookup,
         liquid_settings: LiquidSettings,
+        corner_check: &CornerCheck,
     ) {
         let source_element = self.pieces[source_piece_idx].element.clone();
         let source_box_position = self.pieces[source_piece_idx].pos;
@@ -450,7 +497,9 @@ impl Placer {
                                 target_bb.max.y = target_bb.min.y + new_size;
                             }
 
-                            if children_free.borrow().can_fit(&target_bb) {
+                            if children_free.borrow().can_fit(&target_bb)
+                                && corner_check.allows(&target_element, &target_bb)
+                            {
                                 children_free.borrow_mut().occupy(target_bb);
 
                                 let source_ground_level_delta =
@@ -661,6 +710,11 @@ impl JigsawPlacement {
             return None;
         }
 
+        let corner_check = CornerCheck::new(context);
+        if !corner_check.allows(&center_element, &box_) {
+            return None;
+        }
+
         let center_y = bottom_y + local_anchor_position.y;
         let start_pos = BlockPos::new(center_x, center_y, center_z);
         if !is_valid_biome(start_pos) {
@@ -710,6 +764,7 @@ impl JigsawPlacement {
                 &mut context.random,
                 pool_alias_lookup,
                 liquid_settings,
+                &corner_check,
             );
 
             while placer.placing.has_next() {
@@ -723,6 +778,7 @@ impl JigsawPlacement {
                         &mut context.random,
                         pool_alias_lookup,
                         liquid_settings,
+                        &corner_check,
                     );
                 }
             }

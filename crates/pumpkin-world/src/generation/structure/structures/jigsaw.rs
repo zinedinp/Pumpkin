@@ -6,6 +6,7 @@ use crate::generation::structure::structures::{
 };
 use crate::generation::structure::template::{
     BlockMirror, BlockPlacer, BlockRotation, PaletteEntry, StructureProcessor, StructureTemplate,
+    corner_constraint::CornerConstraint,
 };
 use pumpkin_util::HeightMap;
 use pumpkin_util::math::block_box::BlockBox;
@@ -57,12 +58,14 @@ pub fn register_dynamic_template_pool_json(
     let elements = raw
         .elements
         .into_iter()
-        .filter_map(|weighted| {
+        .filter_map(|mut weighted| {
+            let corner_constraint = weighted.element.take_corner_constraint();
             weighted.element.into_element().map(|(kind, projection)| {
                 Arc::new(PoolElement {
                     weight: weighted.weight,
                     projection,
                     kind,
+                    corner_constraint,
                 })
             })
         })
@@ -98,6 +101,7 @@ pub struct PoolElement {
     pub weight: u32,
     pub projection: JigsawProjection,
     pub kind: PoolElementKind,
+    pub corner_constraint: Option<CornerConstraint>,
 }
 
 pub enum PoolElementKind {
@@ -145,6 +149,8 @@ enum RawPoolElement {
         location: String,
         processors: RawProcessorList,
         projection: RawProjection,
+        #[serde(default)]
+        corner_constraint: Option<CornerConstraint>,
     },
     #[serde(
         rename = "minecraft:legacy_single_pool_element",
@@ -154,11 +160,15 @@ enum RawPoolElement {
         location: String,
         processors: RawProcessorList,
         projection: RawProjection,
+        #[serde(default)]
+        corner_constraint: Option<CornerConstraint>,
     },
     #[serde(rename = "minecraft:list_pool_element", alias = "list_pool_element")]
     List {
         elements: Vec<Self>,
         projection: RawProjection,
+        #[serde(default)]
+        corner_constraint: Option<CornerConstraint>,
     },
     #[serde(
         rename = "minecraft:feature_pool_element",
@@ -167,6 +177,8 @@ enum RawPoolElement {
     Feature {
         feature: String,
         projection: RawProjection,
+        #[serde(default)]
+        corner_constraint: Option<CornerConstraint>,
     },
 }
 
@@ -219,6 +231,25 @@ impl RawPoolElement {
         )
     }
 
+    /// Only the pool's own element is checked against its constraint, not a list's members.
+    const fn take_corner_constraint(&mut self) -> Option<CornerConstraint> {
+        match self {
+            Self::Empty => None,
+            Self::Single {
+                corner_constraint, ..
+            }
+            | Self::LegacySingle {
+                corner_constraint, ..
+            }
+            | Self::List {
+                corner_constraint, ..
+            }
+            | Self::Feature {
+                corner_constraint, ..
+            } => corner_constraint.take(),
+        }
+    }
+
     fn into_element(self) -> Option<(PoolElementKind, JigsawProjection)> {
         match self {
             Self::Empty => Some((PoolElementKind::Empty, JigsawProjection::Rigid)),
@@ -226,15 +257,18 @@ impl RawPoolElement {
                 location,
                 processors,
                 projection,
+                ..
             } => Some(Self::single(location, processors, projection, false)),
             Self::LegacySingle {
                 location,
                 processors,
                 projection,
+                ..
             } => Some(Self::single(location, processors, projection, true)),
             Self::List {
                 elements,
                 projection,
+                ..
             } => {
                 let projection = projection.into();
                 let elements = elements
@@ -246,6 +280,7 @@ impl RawPoolElement {
             Self::Feature {
                 feature,
                 projection,
+                ..
             } => {
                 let feature = feature.strip_prefix("minecraft:").unwrap_or(&feature);
                 pumpkin_data::placed_feature::PlacedFeature::from_name(feature)
@@ -587,6 +622,7 @@ impl TemplatePool {
                     weight: e.weight,
                     projection,
                     kind,
+                    corner_constraint: None,
                 })
             })
             .collect();
@@ -1137,6 +1173,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pool_elements_read_their_corner_constraint() {
+        let pool = |corner_constraint: serde_json::Value| {
+            serde_json::json!({
+                "fallback": "minecraft:empty",
+                "elements": [{
+                    "weight": 1,
+                    "element": {
+                        "element_type": "minecraft:single_pool_element",
+                        "location": "test:house",
+                        "processors": "minecraft:empty",
+                        "projection": "rigid",
+                        "corner_constraint": corner_constraint,
+                    },
+                }],
+            })
+            .to_string()
+        };
+        let valid = serde_json::json!([{
+            "density_function": "minecraft:overworld/continents",
+            "acceptable_density": [-0.1, 1.0],
+            "required_corners": 8,
+        }]);
+        let parsed =
+            register_dynamic_template_pool_json("corner_test:valid", &pool(valid)).unwrap();
+        assert!(parsed.elements()[0].corner_constraint.is_some());
+        assert!(
+            register_dynamic_template_pool_json(
+                "corner_test:invalid",
+                &pool(serde_json::json!([]))
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
     fn pool_element_type_defaults_to_minecraft() {
         for name in [
             "empty_pool_element",
@@ -1262,6 +1333,7 @@ mod tests {
             .with_start_jigsaw("minecraft:city_anchor");
         let context = StructureGeneratorContext {
             seed: 0,
+            random_config: None,
             chunk_x: 0,
             chunk_z: 0,
             random: super::super::create_chunk_random(0, 0, 0),
@@ -1374,6 +1446,7 @@ mod tests {
 
         let context = StructureGeneratorContext {
             seed: SEED,
+            random_config: None,
             chunk_x: 75,
             chunk_z: -82,
             random: super::super::create_chunk_random(SEED, 75, -82),

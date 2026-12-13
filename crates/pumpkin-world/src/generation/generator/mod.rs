@@ -101,6 +101,15 @@ impl WorldGenerator {
         }
     }
 
+    /// The noise generator's random state; other generators build theirs from the seed.
+    #[must_use]
+    pub fn random_config(&self) -> Option<&GlobalRandomConfig> {
+        match self {
+            Self::Noise(noise_gen) => Some(&noise_gen.random_config),
+            Self::Flat(_) | Self::Custom(_) => None,
+        }
+    }
+
     /// See [`VanillaGenerator::can_locate_structure`]. Other generators keep every structure.
     #[must_use]
     pub fn can_locate_structure(&self, set_index: usize, key: StructureKeys) -> bool {

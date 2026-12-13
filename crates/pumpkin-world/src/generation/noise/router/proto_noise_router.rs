@@ -307,6 +307,37 @@ impl DoublePerlinNoiseBuilder {
         DoublePerlinNoiseSampler::from_params(&mut random, parameters, false)
     }
 
+    /// The sampler a `noise` density function reads. The nether's temperature and vegetation
+    /// noises keep their own legacy seeds.
+    #[must_use]
+    pub fn get_density_noise_sampler(
+        random_config: &GlobalRandomConfig,
+        parameters: &DoublePerlinNoiseParameters,
+    ) -> DoublePerlinNoiseSampler {
+        let legacy_offset = if parameters.id == DoublePerlinNoiseParameters::NETHER_TEMPERATURE.id {
+            Some(0)
+        } else if parameters.id == DoublePerlinNoiseParameters::NETHER_VEGETATION.id {
+            Some(1)
+        } else {
+            None
+        };
+        legacy_offset.map_or_else(
+            || {
+                Self::get_noise_sampler(
+                    &random_config.base_random_deriver,
+                    random_config.legacy_random_source,
+                    random_config.seed,
+                    parameters,
+                )
+            },
+            |offset| {
+                let mut legacy_rand =
+                    LegacyRand::from_seed(random_config.seed.wrapping_add(offset));
+                DoublePerlinNoiseSampler::from_params(&mut legacy_rand, parameters, true)
+            },
+        )
+    }
+
     #[must_use]
     pub fn get_noise_sampler(
         base_random_deriver: &XoroshiroSplitter,
@@ -373,33 +404,10 @@ impl ProtoNoiseRouters {
                     )),
                 ),
                 BaseNoiseFunctionComponent::Noise { data } => {
-                    let sampler = if data.noise_id.id
-                        == DoublePerlinNoiseParameters::NETHER_TEMPERATURE.id
-                    {
-                        let mut legacy_rand =
-                            LegacyRand::from_seed(random_config.seed.wrapping_add(0));
-                        DoublePerlinNoiseSampler::from_params(
-                            &mut legacy_rand,
-                            &data.noise_id,
-                            true,
-                        )
-                    } else if data.noise_id.id == DoublePerlinNoiseParameters::NETHER_VEGETATION.id
-                    {
-                        let mut legacy_rand =
-                            LegacyRand::from_seed(random_config.seed.wrapping_add(1));
-                        DoublePerlinNoiseSampler::from_params(
-                            &mut legacy_rand,
-                            &data.noise_id,
-                            true,
-                        )
-                    } else {
-                        DoublePerlinNoiseBuilder::get_noise_sampler(
-                            base_random_deriver,
-                            random_config.legacy_random_source,
-                            random_config.seed,
-                            &data.noise_id,
-                        )
-                    };
+                    let sampler = DoublePerlinNoiseBuilder::get_density_noise_sampler(
+                        random_config,
+                        &data.noise_id,
+                    );
                     ProtoNoiseFunctionComponent::Independent(
                         IndependentProtoNoiseFunctionComponent::Noise(Noise::new(sampler, data)),
                     )
@@ -453,33 +461,10 @@ impl ProtoNoiseRouters {
                     shift_z_index,
                     data,
                 } => {
-                    let sampler = if data.noise_id.id
-                        == DoublePerlinNoiseParameters::NETHER_TEMPERATURE.id
-                    {
-                        let mut legacy_rand =
-                            LegacyRand::from_seed(random_config.seed.wrapping_add(0));
-                        DoublePerlinNoiseSampler::from_params(
-                            &mut legacy_rand,
-                            &data.noise_id,
-                            true,
-                        )
-                    } else if data.noise_id.id == DoublePerlinNoiseParameters::NETHER_VEGETATION.id
-                    {
-                        let mut legacy_rand =
-                            LegacyRand::from_seed(random_config.seed.wrapping_add(1));
-                        DoublePerlinNoiseSampler::from_params(
-                            &mut legacy_rand,
-                            &data.noise_id,
-                            true,
-                        )
-                    } else {
-                        DoublePerlinNoiseBuilder::get_noise_sampler(
-                            base_random_deriver,
-                            random_config.legacy_random_source,
-                            random_config.seed,
-                            &data.noise_id,
-                        )
-                    };
+                    let sampler = DoublePerlinNoiseBuilder::get_density_noise_sampler(
+                        random_config,
+                        &data.noise_id,
+                    );
                     ProtoNoiseFunctionComponent::Dependent(
                         DependentProtoNoiseFunctionComponent::ShiftedNoise(ShiftedNoise::new(
                             *shift_x_index,
@@ -766,16 +751,7 @@ impl ProtoNoiseRouters {
                 BaseNoiseFunctionComponent::InterpolatedNoiseSampler { data } => {
                     ProtoNoiseFunctionComponent::Independent(
                         IndependentProtoNoiseFunctionComponent::InterpolatedNoise(
-                            if random_config.legacy_random_source {
-                                let mut legacy_rand =
-                                    LegacyRand::from_seed(random_config.seed.wrapping_add(0));
-                                InterpolatedNoiseSampler::new(data, &mut legacy_rand)
-                            } else {
-                                let mut random_generator = random_config
-                                    .base_random_deriver
-                                    .split_string("minecraft:terrain");
-                                InterpolatedNoiseSampler::new(data, &mut random_generator)
-                            },
+                            InterpolatedNoiseSampler::for_world(data, random_config),
                         ),
                     )
                 }

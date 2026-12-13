@@ -26,6 +26,7 @@
 
 mod block_state_resolver;
 mod cache;
+pub mod corner_constraint;
 pub mod processor;
 mod structure_template;
 mod template_piece;

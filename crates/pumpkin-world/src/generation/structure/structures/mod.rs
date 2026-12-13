@@ -884,6 +884,9 @@ impl HeightSampler
 
 pub struct StructureGeneratorContext<'a> {
     pub seed: i64,
+    /// The world's noise random, vanilla's `RandomState`. `None` for a level without noise
+    /// settings, whose random state vanilla derives from the seed alone.
+    pub random_config: Option<&'a crate::generation::GlobalRandomConfig>,
     pub chunk_x: i32,
     pub chunk_z: i32,
     pub random: RandomGenerator,

@@ -2,10 +2,11 @@ use pumpkin_data::noise_router::{InterpolatedNoiseSamplerData, NoiseData, Shifte
 use pumpkin_util::{
     math::{lerp, vector3::Vector3},
     noise::perlin::{Layer, Noise as _, NoiseStack, SmearedPerlinNoise},
-    random::RandomImpl,
+    random::{RandomImpl, legacy_rand::LegacyRand},
 };
 
 use crate::generation::{
+    GlobalRandomConfig,
     noise::perlin::DoublePerlinNoiseSampler,
     noise::router::{
         chunk_noise_router::{ChunkNoiseFunctionComponent, StaticChunkNoiseFunctionComponentImpl},
@@ -365,7 +366,26 @@ pub struct InterpolatedNoiseSampler {
 }
 
 impl InterpolatedNoiseSampler {
-    pub fn new(data: &'static InterpolatedNoiseSamplerData, random: &mut impl RandomImpl) -> Self {
+    /// Seeded like vanilla `BlendedNoise`: the world's legacy random, or the `minecraft:terrain`
+    /// split of its random.
+    #[must_use]
+    pub fn for_world(
+        data: &InterpolatedNoiseSamplerData,
+        random_config: &GlobalRandomConfig,
+    ) -> Self {
+        if random_config.legacy_random_source {
+            Self::new(data, &mut LegacyRand::from_seed(random_config.seed))
+        } else {
+            Self::new(
+                data,
+                &mut random_config
+                    .base_random_deriver
+                    .split_string("minecraft:terrain"),
+            )
+        }
+    }
+
+    pub fn new(data: &InterpolatedNoiseSamplerData, random: &mut impl RandomImpl) -> Self {
         let xz_multiplier = BLENDED_BASE_SCALE * data.xz_scale;
         let y_multiplier = BLENDED_BASE_SCALE * data.y_scale;
         let limit_smear_scale_y = y_multiplier * data.smear_scale_multiplier;

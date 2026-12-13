@@ -543,6 +543,7 @@ mod tests {
         let mut height_sampler = OceanFloorSampler;
         let context = StructureGeneratorContext {
             seed: 0,
+            random_config: None,
             chunk_x: 2,
             chunk_z: -3,
             random: RandomGenerator::Legacy(LegacyRand::from_seed(0)),

@@ -1799,6 +1799,7 @@ impl ProtoChunk {
                 let structure = Structure::get(&entry.structure);
                 let context = StructureGeneratorContext {
                     seed: generator.random_config.seed as i64,
+                    random_config: Some(&generator.random_config),
                     chunk_x,
                     chunk_z,
                     random: create_chunk_random(
@@ -1950,6 +1951,7 @@ impl ProtoChunk {
                             });
                             let context = StructureGeneratorContext {
                                 seed,
+                                random_config: Some(random_config),
                                 chunk_x: candidate_chunk_x,
                                 chunk_z: candidate_chunk_z,
                                 random: create_chunk_random(

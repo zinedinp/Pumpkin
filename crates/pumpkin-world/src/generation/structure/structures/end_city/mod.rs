@@ -335,6 +335,7 @@ mod tests {
         let position = EndCityGenerator
             .get_structure_position(StructureGeneratorContext {
                 seed: seed as i64,
+                random_config: None,
                 chunk_x: 3,
                 chunk_z: -2,
                 random: RandomGenerator::Legacy(LegacyRand::from_seed(seed)),
@@ -369,6 +370,7 @@ mod tests {
             EndCityGenerator
                 .get_structure_position(StructureGeneratorContext {
                     seed: 0,
+                    random_config: None,
                     chunk_x: 0,
                     chunk_z: 0,
                     random: RandomGenerator::Legacy(LegacyRand::from_seed(0)),

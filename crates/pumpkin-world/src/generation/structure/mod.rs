@@ -202,6 +202,7 @@ pub fn try_generate_structure(
     let random = create_chunk_random(seed, chunk.x, chunk.z);
     let context = StructureGeneratorContext {
         seed,
+        random_config: None,
         chunk_x: chunk.x,
         chunk_z: chunk.z,
         random,
