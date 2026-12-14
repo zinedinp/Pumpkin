@@ -3,8 +3,8 @@
 //! table from each raw id to its block's name, and reading moves them to the running registry.
 //! A state whose mod is gone reads as air. Chunks without extra ids are written as before.
 //!
-//! Vanilla ids of a chunk an older version wrote go through its [`LegacyRemap`] (upstream PR
-//! #4907); extra ids are past that version's tables, so the name table comes first.
+//! Vanilla ids of a chunk an older version wrote go through its [`LegacyRemap`]; extra ids are
+//! past that version's tables, so the name table comes first.
 
 use std::collections::HashMap;
 

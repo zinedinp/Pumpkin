@@ -1,8 +1,3 @@
-//! Remaps `.pump` chunks an older version wrote.
-//!
-//! Upstream PR #4907 (open, "feat(converter): add version converter for pump format"), taken
-//! as is. Drop our copy with the upstream merge that brings it.
-
 use std::sync::OnceLock;
 
 use pumpkin_data::{Block, biome::Biome, fluid::Fluid, game_version::WORLD_VERSION};

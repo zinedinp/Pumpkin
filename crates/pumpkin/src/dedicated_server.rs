@@ -128,7 +128,6 @@ pub async fn run(options: DedicatedServerOptions) {
         tracing::error!("Zip mods: {error}");
         exit(1);
     }
-    // Upstream PR #4907 (open): asks to upgrade a world an older version saved.
     let upgrade_started = Instant::now();
     crate::world_upgrade::check(&exec_dir.join(config.basic.get_world_path()));
     let upgrade_time = upgrade_started.elapsed();

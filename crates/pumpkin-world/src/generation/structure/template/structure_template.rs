@@ -1503,6 +1503,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn packed_palettes_preserve_block_order_and_states() -> Result<(), TemplateError> {
+        let source =
+            pumpkin_data::structure_template::get_structure_template("shipwreck/with_mast")
+                .ok_or(TemplateError::MissingField("shipwreck"))?;
+        let template = StructureTemplate::from_static(source)?;
+        assert!(template.palettes.len() > 1);
+        for (palette, entries) in template.palettes.iter().zip(source.palettes) {
+            let blocks = palette.blocks();
+            assert_eq!(blocks.len(), source.packed_blocks.len() / 4);
+            for (block, &[x, y, z, state]) in
+                blocks.iter().zip(source.packed_blocks.as_chunks::<4>().0)
+            {
+                assert_eq!(
+                    block.pos,
+                    Vector3::new(i32::from(x), i32::from(y), i32::from(z))
+                );
+                assert_eq!(
+                    *palette.state(block),
+                    PaletteEntry::from_static(&entries[state as usize])
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn palette_entry_creation() {
         let entry = PaletteEntry::new("minecraft:stone".to_string());
         assert_eq!(entry.name, "minecraft:stone");

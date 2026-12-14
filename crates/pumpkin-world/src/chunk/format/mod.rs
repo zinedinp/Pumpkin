@@ -32,8 +32,6 @@ use super::{
 };
 pub mod anvil;
 mod extra_ids;
-/// Upstream PR #4907 (open): reads `.pump` chunks of older versions. Drop our copy with
-/// the upstream merge that brings it.
 pub mod legacy;
 pub mod linear;
 pub mod pump;
@@ -1078,8 +1076,7 @@ impl ChunkData {
             )));
         }
 
-        // Upstream PR #4907: vanilla ids of an older DataVersion are remapped.
-        let legacy = legacy::remap_for(buf.get_i32());
+        let remap = legacy::remap_for(buf.get_i32());
         let x_pos = buf.get_i32();
         let z_pos = buf.get_i32();
         if x_pos != position.x || z_pos != position.y {
@@ -1132,10 +1129,10 @@ impl ChunkData {
             motion_blocking_no_leaves: read_heightmap(&mut buf, (flags & (1 << 3)) != 0)?,
         };
 
-        let remap = if flags & extra_ids::FLAG != 0 {
-            extra_ids::Remap::read(&mut buf, legacy)?
+        let extra = if flags & extra_ids::FLAG != 0 {
+            extra_ids::Remap::read(&mut buf, remap)?
         } else {
-            extra_ids::Remap::new(legacy)
+            extra_ids::Remap::new(remap)
         };
 
         if buf.remaining() < 2 {
@@ -1157,9 +1154,9 @@ impl ChunkData {
 
         for _ in 0..section_count {
             block_palettes.push(BlockPalette::read_pump_binary(&mut buf, |raw| {
-                remap.state(raw)
+                extra.state(raw)
             })?);
-            biome_palettes.push(BiomePalette::read_pump_binary(&mut buf, legacy)?);
+            biome_palettes.push(BiomePalette::read_pump_binary(&mut buf, remap)?);
 
             if !buf.has_remaining() {
                 return Err(ChunkParsingError::ErrorDeserializingChunk(
@@ -1222,7 +1219,7 @@ impl ChunkData {
             let priority = i32::from(buf.get_i8());
             let raw_id = buf.get_u16();
             if let Ok(priority) = TickPriority::try_from(priority)
-                && let Some(block_id) = remap.block(raw_id)
+                && let Some(block_id) = extra.block(raw_id)
             {
                 block_ticks.push(ScheduledTick {
                     delay,
@@ -1252,7 +1249,7 @@ impl ChunkData {
             let delay = buf.get_u8();
             let priority = i32::from(buf.get_i8());
             let raw_id = buf.get_u16();
-            let raw_id = legacy.map_or(raw_id, |legacy| legacy.fluid(raw_id));
+            let raw_id = remap.map_or(raw_id, |remap| remap.fluid(raw_id));
             if let Ok(priority) = TickPriority::try_from(priority)
                 && let Some(fluid) = Fluid::from_id(raw_id)
             {

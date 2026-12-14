@@ -519,28 +519,42 @@ pub fn collect_loot(
     pos: &BlockPos,
     params: &LootContextParameters,
 ) -> Vec<ItemStack> {
+    finish_loot(world, block, pos, roll_loot(world, block, params))
+}
+
+/// Evaluate predicates against the live block without firing drop callbacks.
+pub(crate) fn roll_loot(
+    world: &Arc<World>,
+    block: &Block,
+    params: &LootContextParameters,
+) -> Vec<ItemStack> {
     let Some(key) = block.loot_table else {
         return Vec::new();
     };
-    let items = world.get_loot_table(key).map_or_else(
-        || extra_block_drop(block),
-        |loot_table| {
-            // TODO: vanilla rolls from the loot table's `random_sequence`, which is seeded per
-            // world.
-            let seed: i64 = rand::random();
-            let params = LootContextParameters {
-                world: Some(world),
-                tool: Some(
-                    params
-                        .tool
-                        .clone()
-                        .unwrap_or_else(|| ItemStack::EMPTY.clone()),
-                ),
-                ..params.clone()
-            };
-            crate::world::loot::generate_loot_from_handle(&loot_table, seed, &params)
-        },
-    );
+    let Some(loot_table) = world.get_loot_table(key) else {
+        return extra_block_drop(block);
+    };
+    // TODO: vanilla rolls from the loot table's `random_sequence`, which is seeded per world.
+    let seed: i64 = rand::random();
+    let params = LootContextParameters {
+        world: Some(world),
+        tool: Some(
+            params
+                .tool
+                .clone()
+                .unwrap_or_else(|| ItemStack::EMPTY.clone()),
+        ),
+        ..params.clone()
+    };
+    crate::world::loot::generate_loot_from_handle(&loot_table, seed, &params)
+}
+
+pub(crate) fn finish_loot(
+    world: &Arc<World>,
+    block: &Block,
+    pos: &BlockPos,
+    items: Vec<ItemStack>,
+) -> Vec<ItemStack> {
     if items.is_empty() {
         return items;
     }
@@ -578,7 +592,19 @@ pub fn drop_loot(
     experience: bool,
     params: &LootContextParameters,
 ) {
-    for stack in collect_loot(world, block, pos, params) {
+    let items = roll_loot(world, block, params);
+    drop_rolled_loot(world, block, pos, experience, params, items);
+}
+
+pub(crate) fn drop_rolled_loot(
+    world: &Arc<World>,
+    block: &Block,
+    pos: &BlockPos,
+    experience: bool,
+    params: &LootContextParameters,
+    items: Vec<ItemStack>,
+) {
+    for stack in finish_loot(world, block, pos, items) {
         world.drop_stack(pos, stack);
     }
 
