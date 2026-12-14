@@ -26,7 +26,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Written last by `ensure_datapack`: a datapack without it is a partial
     // extraction (an interrupted first build) or of another version.
     let marker = datapack_dir.join(format!(".extracted-{MC_VERSION}"));
-    if mc_data_dir.is_dir() && marker.is_file() {
+    let done = || mc_data_dir.is_dir() && marker.is_file();
+    if done() && datapack_dir.join("data").join("c").is_dir() {
+        return Ok(());
+    }
+
+    // Builds for several targets share this checkout and run this at once:
+    // one extracts, the others wait and take its datapack.
+    let lock = File::create(assets_dir.join(".datapack.lock"))?;
+    lock.lock()?;
+    if done() {
+        // From before the tags were part of the extraction.
         copy_conventional_tags(&assets_dir, &datapack_dir);
         return Ok(());
     }
@@ -105,9 +115,9 @@ fn ensure_datapack(assets_dir: &Path, version: &str) -> Result<(), Box<dyn std::
         fs::remove_dir_all(&partial)?;
     }
     extract_datapack(&jar_bytes, version, &partial)?;
+    copy_conventional_tags(assets_dir, &partial);
     fs::write(partial.join(format!(".extracted-{version}")), "")?;
     fs::rename(&partial, &datapack_dir)?;
-    copy_conventional_tags(assets_dir, &datapack_dir);
     println!("cargo:warning=Datapack extraction complete.");
     Ok(())
 }

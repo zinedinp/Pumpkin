@@ -111,6 +111,7 @@ data/*
 # Downloaded vanilla datapack
 /assets/datapack/
 /assets/datapack.partial/
+/assets/.datapack.lock
 
 # project's configurations
 pumpkin.toml
