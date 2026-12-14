@@ -1416,6 +1416,8 @@ mod tests {
     use super::{
         DensityFunction, DensitySampler, VerticalAnchors, register_datapack_density_function,
     };
+    use pumpkin_util::math::lerp2;
+
     use crate::biome::multi_noise::to_long;
     use crate::generation::GlobalRandomConfig;
     use crate::generation::noise::router::multi_noise_sampler::MultiNoiseSampler;
@@ -1514,15 +1516,33 @@ mod tests {
                 OVERWORLD,
             );
             let upscaled = sampler(&router["chunk_surface_level"], seed, OVERWORLD);
-            for x in (-400..400).step_by(16) {
-                for z in (-400..400).step_by(48) {
-                    let expected = compiled.estimate_height(x, z);
+            // Aquifers read the preliminary surface at quart positions.
+            for x in (-160..160).step_by(4) {
+                for z in (-160..160).step_by(12) {
                     assert_eq!(
                         preliminary.sample(x, 0, z) as i32,
-                        expected,
+                        compiled.estimate_height(x, z),
                         "seed {seed}, at {x} {z}"
                     );
-                    assert_eq!(upscaled.sample(x, 0, z) as i32, expected);
+                }
+            }
+            // Material rules blend the chunk corners, which `chunk_surface_level` upscales.
+            for x in (-160..160).step_by(5) {
+                for z in (-160..160).step_by(7) {
+                    let (chunk_x, chunk_z) = (x & !15, z & !15);
+                    let blended = lerp2(
+                        f64::from(x & 15) / 16.0,
+                        f64::from(z & 15) / 16.0,
+                        f64::from(compiled.estimate_height(chunk_x, chunk_z)),
+                        f64::from(compiled.estimate_height(chunk_x + 16, chunk_z)),
+                        f64::from(compiled.estimate_height(chunk_x, chunk_z + 16)),
+                        f64::from(compiled.estimate_height(chunk_x + 16, chunk_z + 16)),
+                    );
+                    assert_eq!(
+                        upscaled.sample(x, 0, z).floor(),
+                        blended.floor() as f32,
+                        "seed {seed}, at {x} {z}"
+                    );
                 }
             }
         }

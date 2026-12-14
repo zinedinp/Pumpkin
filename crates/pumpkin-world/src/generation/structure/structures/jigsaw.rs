@@ -1208,6 +1208,49 @@ mod tests {
     }
 
     #[test]
+    fn the_start_piece_keeps_its_own_projection() {
+        let element = |projection: &str, weight: u32| {
+            serde_json::json!({
+                "weight": weight,
+                "element": {
+                    "element_type": "minecraft:single_pool_element",
+                    "location": "minecraft:pillager_outpost/base_plate",
+                    "processors": "minecraft:empty",
+                    "projection": projection,
+                },
+            })
+        };
+        let pool = serde_json::json!({
+            "fallback": "minecraft:empty",
+            "elements": [element("rigid", 1), element("terrain_matching", 150)],
+        });
+        register_dynamic_template_pool_json("projection_test:start", &pool.to_string()).unwrap();
+
+        let context = StructureGeneratorContext {
+            seed: 0,
+            random_config: None,
+            chunk_x: 0,
+            chunk_z: 0,
+            random: super::super::create_chunk_random(0, 0, 0),
+            sea_level: 63,
+            min_y: -64,
+            height: 384,
+            height_sampler: None,
+            structure_key: None,
+        };
+        let position = JigsawGenerator::new("projection_test:start", 1)
+            .get_structure_position(context)
+            .unwrap();
+        let collector = position.collector.lock().unwrap();
+        let start = collector.pieces[0]
+            .as_any()
+            .downcast_ref::<PoolElementStructurePiece>()
+            .unwrap();
+        assert_eq!(start.element.projection, JigsawProjection::TerrainMatching);
+        assert_eq!(start.projection, JigsawProjection::TerrainMatching);
+    }
+
+    #[test]
     fn pool_element_type_defaults_to_minecraft() {
         for name in [
             "empty_pool_element",
