@@ -40,10 +40,10 @@ pub(super) fn on_payload(server: &Arc<Server>, player: &Arc<Player>, mut data: &
     let quiet = BlockFlags::NOTIFY_LISTENERS | BlockFlags::UPDATE_KNOWN_SHAPE;
     if !player.has_client_loaded()
         || !can_swap(player, &use_item_on)
-        || !player.break_block_with(&pos, quiet)
+        || !player.break_block_with(&world, &pos, quiet)
     {
         client.update_sequence(use_item_on.sequence.0);
-        client.sync_block_state_to_client(&world, pos);
+        player.sync_block_state(&world, pos);
         return;
     }
     let (gap_block, gap) = world.get_block_and_state_id(&pos);
@@ -74,8 +74,10 @@ fn can_swap(player: &Arc<Player>, use_item_on: &SUseItemOn) -> bool {
     let (block, state) = world.get_block_and_state(&pos);
     let gamemode = player.gamemode.load();
     if state.is_air()
-        || gamemode == GameMode::Spectator
-        || player.cannot_mine_block(world.server.upgrade().as_deref(), block, gamemode)
+        || world
+            .server
+            .upgrade()
+            .is_none_or(|server| !player.may_destroy_block(&server, block))
     {
         return false;
     }

@@ -122,16 +122,6 @@ pub async fn run(options: DedicatedServerOptions) {
         Some(Arc::new(wasm_loader.mod_host(mods_config)));
     let plugin_loaders: Vec<Arc<dyn PluginLoader>> = vec![wasm_loader, native_wit_loader];
 
-    // The mods register their blocks before an upgrade rewrites the world's chunks: a mod block
-    // they do not know yet would be saved as air. `PumpkinServer::new` does not prepare again.
-    if let Some(Err(error)) = mod_host.as_ref().map(|host| host.prepare()) {
-        tracing::error!("Zip mods: {error}");
-        exit(1);
-    }
-    let upgrade_started = Instant::now();
-    crate::world_upgrade::check(&exec_dir.join(config.basic.get_world_path()));
-    let upgrade_time = upgrade_started.elapsed();
-
     let pumpkin_server = PumpkinServer::new(
         config.basic,
         config.advanced,
@@ -149,10 +139,7 @@ pub async fn run(options: DedicatedServerOptions) {
     let plugin_wait_time = pumpkin_server.init_plugins().await;
     pumpkin_server.start_mods().await;
 
-    let time_elapsed = time
-        .elapsed()
-        .saturating_sub(plugin_wait_time)
-        .saturating_sub(upgrade_time);
+    let time_elapsed = time.elapsed().saturating_sub(plugin_wait_time);
 
     info!(
         "Started server; took {}",

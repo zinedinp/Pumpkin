@@ -1375,13 +1375,8 @@ impl BiomePalette {
         }
     }
 
-    pub(crate) fn read_pump_binary(
-        buf: &mut &[u8],
-        remap: Option<&super::format::legacy::LegacyRemap>,
-    ) -> Result<Self, super::ChunkParsingError> {
+    pub(crate) fn read_pump_binary(buf: &mut &[u8]) -> Result<Self, super::ChunkParsingError> {
         use bytes::Buf;
-
-        let biome = |raw: u8| remap.map_or(raw, |remap| remap.biome(raw));
 
         if !buf.has_remaining() {
             return Err(super::ChunkParsingError::ErrorDeserializingChunk(
@@ -1395,7 +1390,7 @@ impl BiomePalette {
                         "Unexpected EOF reading homogeneous biome palette".into(),
                     ));
                 }
-                Ok(Self::Homogeneous(biome(buf.get_u8())))
+                Ok(Self::Homogeneous(buf.get_u8()))
             }
             1 => {
                 if !buf.has_remaining() {
@@ -1415,20 +1410,15 @@ impl BiomePalette {
                 let mut counts = Vec::with_capacity(palette_len);
                 let mut count_sum = 0u32;
                 for _ in 0..palette_len {
-                    palette.push(biome(buf.get_u8()));
+                    palette.push(buf.get_u8());
                     let c = buf.get_u16();
                     counts.push(c);
                     count_sum += u32::from(c);
                 }
                 let mut cube = Box::new([[[0u8; Self::SIZE]; Self::SIZE]; Self::SIZE]);
-                for (slot, &raw) in cube
+                cube.as_flattened_mut()
                     .as_flattened_mut()
-                    .as_flattened_mut()
-                    .iter_mut()
-                    .zip(&buf[..Self::VOLUME])
-                {
-                    *slot = biome(raw);
-                }
+                    .copy_from_slice(&buf[..Self::VOLUME]);
                 buf.advance(Self::VOLUME);
                 if palette_len == 1 {
                     return Ok(Self::Homogeneous(palette[0]));

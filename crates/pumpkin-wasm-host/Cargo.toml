@@ -17,6 +17,7 @@ pumpkin-mod.workspace = true
 # Native mod modules without the plugin API: called sequentially, on their own store.
 pumpkin-mod-native.workspace = true
 tokio = { workspace = true, features = [
+    "fs",
     "macros",
     "rt-multi-thread",
     "sync",

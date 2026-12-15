@@ -2,9 +2,6 @@
 //! registered in, so they only hold for the registry that wrote them; a chunk with any carries a
 //! table from each raw id to its block's name, and reading moves them to the running registry.
 //! A state whose mod is gone reads as air. Chunks without extra ids are written as before.
-//!
-//! Vanilla ids of a chunk an older version wrote go through its [`LegacyRemap`]; extra ids are
-//! past that version's tables, so the name table comes first.
 
 use std::collections::HashMap;
 
@@ -12,7 +9,6 @@ use bytes::{Buf, BufMut};
 use pumpkin_data::{Block, BlockId, BlockStateId, extra};
 
 use crate::chunk::ChunkParsingError;
-use crate::chunk::format::legacy::LegacyRemap;
 use crate::chunk::palette::BlockPalette;
 
 /// The chunk flag for a table after the heightmaps.
@@ -58,23 +54,11 @@ pub(super) fn table(sections: &[BlockPalette]) -> Option<Vec<u8>> {
 pub(super) struct Remap {
     states: HashMap<u16, BlockStateId>,
     blocks: HashMap<u16, u16>,
-    legacy: Option<&'static LegacyRemap>,
 }
 
 impl Remap {
-    /// No extra ids; vanilla ids through `legacy` when the chunk is older.
-    pub(super) fn new(legacy: Option<&'static LegacyRemap>) -> Self {
-        Self {
-            legacy,
-            ..Self::default()
-        }
-    }
-
     /// Reads a table [`table`] wrote.
-    pub(super) fn read(
-        buf: &mut &[u8],
-        legacy: Option<&'static LegacyRemap>,
-    ) -> Result<Self, ChunkParsingError> {
+    pub(super) fn read(buf: &mut &[u8]) -> Result<Self, ChunkParsingError> {
         let eof = || {
             ChunkParsingError::ErrorDeserializingChunk("Unexpected EOF reading extra ids".into())
         };
@@ -82,7 +66,7 @@ impl Remap {
             return Err(eof());
         }
         let count = buf.get_u16();
-        let mut remap = Self::new(legacy);
+        let mut remap = Self::default();
         for _ in 0..count {
             if buf.remaining() < 8 {
                 return Err(eof());
@@ -108,19 +92,15 @@ impl Remap {
 
     /// The running id of the raw state id `raw`.
     pub(super) fn state(&self, raw: u16) -> BlockStateId {
-        self.states.get(&raw).copied().unwrap_or_else(|| {
-            BlockStateId::new_or_air(self.legacy.map_or(raw, |legacy| legacy.block_state(raw)))
-        })
+        self.states
+            .get(&raw)
+            .copied()
+            .unwrap_or_else(|| BlockStateId::new_or_air(raw))
     }
 
     /// The running id of the raw block id `raw`.
     pub(super) fn block(&self, raw: u16) -> Option<BlockId> {
-        BlockId::new(
-            self.blocks
-                .get(&raw)
-                .copied()
-                .unwrap_or_else(|| self.legacy.map_or(raw, |legacy| legacy.block(raw))),
-        )
+        BlockId::new(self.blocks.get(&raw).copied().unwrap_or(raw))
     }
 }
 
@@ -151,7 +131,7 @@ mod tests {
             0,
             "remap_test:gone",
         );
-        let remap = Remap::read(&mut table.as_slice(), None).unwrap();
+        let remap = Remap::read(&mut table.as_slice()).unwrap();
         assert_eq!(remap.state(old_state), block.states[2].id);
         assert_eq!(remap.block(old_block), Some(block.id));
         assert_eq!(remap.state(old_state + 1), BlockStateId::AIR);
@@ -162,33 +142,13 @@ mod tests {
     }
 
     #[test]
-    fn an_older_chunk_keeps_its_mod_blocks_and_remaps_vanilla_ids() {
-        let block = extra::add_copy("remap_test:old", &Block::OAK_STAIRS).unwrap();
-        // 26.3 had 35723 states; its extra ids started there, past its legacy table.
-        let legacy = super::super::legacy::remap_for(5023).expect("26.3 remap");
-        let (old_state, old_block) = (35_723 + 4, 1_200);
-        let mut table = Vec::new();
-        table.put_u16(1);
-        entry(&mut table, old_state, old_block, 1, "remap_test:old");
-        let remap = Remap::read(&mut table.as_slice(), Some(legacy)).unwrap();
-        assert_eq!(remap.state(old_state), block.states[1].id);
-        assert_eq!(remap.block(old_block), Some(block.id));
-        // 26.3's cactus moved in 26.4.
-        assert_eq!(remap.state(8599), Block::CACTUS.default_state.id);
-        assert_eq!(
-            Remap::new(Some(legacy)).state(8599),
-            Block::CACTUS.default_state.id
-        );
-    }
-
-    #[test]
     fn a_table_names_the_extra_states_of_its_sections() {
         let block = extra::add_copy("remap_test:named", &Block::IRON_BLOCK).unwrap();
         let mut section = BlockPalette::default();
         section.set(0, 0, 0, block.default_state.id);
         section.set(1, 0, 0, Block::STONE.default_state.id);
         let written = table(std::slice::from_ref(&section)).unwrap();
-        let remap = Remap::read(&mut written.as_slice(), None).unwrap();
+        let remap = Remap::read(&mut written.as_slice()).unwrap();
         let raw = block.default_state.id.as_u16();
         assert_eq!(remap.state(raw), block.default_state.id);
         assert_eq!(remap.states.len(), 1);

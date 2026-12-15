@@ -319,15 +319,11 @@ pub fn add_copy(name: &str, template: &'static Block) -> Result<&'static Block, 
                 id: BlockStateId::new(id).unwrap_or(ids.first_state),
                 state_flags: s.state_flags,
                 side_flags: s.side_flags,
-                instrument: s.instrument,
                 luminance: s.luminance,
-                piston_behavior: s.piston_behavior.clone(),
-                hardness: s.hardness,
                 collision_shapes: s.collision_shapes,
                 outline_shapes: s.outline_shapes,
                 opacity: s.opacity,
                 sound_type: s.sound_type,
-                block_entity_type: s.block_entity_type,
             })
             .collect::<Vec<_>>()
             .leak();
