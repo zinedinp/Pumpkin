@@ -16,6 +16,7 @@ use crate::plugin::player::player_login::PlayerLoginEvent;
 use crate::plugin::server::server_broadcast::ServerBroadcastEvent;
 use crate::server::tick_rate_manager::ServerTickRateManager;
 use crate::world::WorldPortal;
+use crate::world::chunker;
 use crate::world::custom_bossbar::CustomBossbars;
 use crate::world::scoreboard::Scoreboard;
 use crate::{
@@ -24,8 +25,11 @@ use crate::{
 };
 use arc_swap::ArcSwap;
 use connection_cache::{CachedBranding, CachedStatus};
+use crossbeam::atomic::AtomicCell;
 use key_store::KeyStore;
-use pumpkin_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig};
+use pumpkin_config::{
+    AdvancedConfiguration, BasicConfiguration, MAX_VIEW_DISTANCE, TelemetryConfig,
+};
 use pumpkin_data::dimension::Dimension;
 use pumpkin_data::game_rules::{GameRule, GameRuleValue};
 use pumpkin_util::permission::PermissionManager;
@@ -38,7 +42,8 @@ use tracing::{debug, error, info, warn};
 
 use pumpkin_protocol::java::client::login::CEncryptionRequest;
 use pumpkin_protocol::java::client::play::{
-    CChangeDifficulty, CGameEvent, CPlayerInfoUpdate, CTabList, GameEvent,
+    CChangeDifficulty, CGameEvent, CPlayerInfoUpdate, CSetChunkCacheRadius, CSetSimulationDistance,
+    CTabList, GameEvent,
 };
 use pumpkin_protocol::{BClientPacket, ClientPacket, java::client::config::CPluginMessage};
 use pumpkin_util::math::vector3::Vector3;
@@ -58,6 +63,7 @@ use rsa::PublicKey as RsaPublicKey;
 use rustc_hash::FxHashSet;
 use std::fs;
 use std::net::IpAddr;
+use std::num::NonZero;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32};
@@ -214,6 +220,8 @@ pub struct Server {
     /// Dedicated Rayon thread pool for background CPU computation (RSA, Bedrock crypto, compression).
     pub compute_pool: Arc<rayon::ThreadPool>,
     pub management_hub: Arc<crate::net::management::hub::ManagementHub>,
+    /// The view and simulation distance the players were last told.
+    sent_distances: AtomicCell<(u8, u8)>,
     /// Cancelled when this server should stop. A child of [`crate::STOP_INTERRUPT`], so a
     /// process-wide stop reaches it, while an integrated server can stop without ending the
     /// process.
@@ -372,6 +380,11 @@ impl Server {
             management_settings,
         ));
 
+        let sent_distances = AtomicCell::new((
+            advanced_config.networking.java.view_distance.get(),
+            advanced_config.networking.java.simulation_distance.get(),
+        ));
+
         let cpus = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
         let simulation_pool = Arc::new(
             rayon::ThreadPoolBuilder::new()
@@ -455,6 +468,7 @@ impl Server {
             world_info_writer: Arc::new(AnvilLevelInfo),
             level_info,
             management_hub,
+            sent_distances,
             available_update: std::sync::OnceLock::new(),
         };
         let server = Arc::new(server);
@@ -2006,6 +2020,7 @@ impl Server {
         self.simulation_pool.install(|| {
             // Do not flush mid-tick; `Flush` is `flushChannel`.
             let suspended = self.suspend_player_flushes();
+            self.apply_distances();
             if self.tick_rate_manager.runs_game_elements() {
                 self.tick_worlds();
                 // Always run player and network ticking, even when game is frozen
@@ -2016,6 +2031,76 @@ impl Server {
             self.flush_pending_block_updates();
             Self::resume_player_flushes(&suspended);
         });
+    }
+
+    /// `PlayerList.getViewDistance`: the most chunks a Java player is sent each way.
+    #[must_use]
+    pub fn view_distance(&self) -> NonZero<u8> {
+        Self::distance(&self.management_hub.settings.view_distance)
+    }
+
+    /// `PlayerList.setViewDistance`; the players get it at the next tick.
+    pub fn set_view_distance(&self, chunks: u32) {
+        self.management_hub
+            .settings
+            .view_distance
+            .store(chunks.clamp(2, MAX_VIEW_DISTANCE.into()), Ordering::Relaxed);
+    }
+
+    /// `PlayerList.getSimulationDistance`.
+    #[must_use]
+    pub fn simulation_distance(&self) -> NonZero<u8> {
+        Self::distance(&self.management_hub.settings.simulation_distance)
+    }
+
+    /// `PlayerList.setSimulationDistance`; the players get it at the next tick.
+    pub fn set_simulation_distance(&self, chunks: u32) {
+        self.management_hub
+            .settings
+            .simulation_distance
+            .store(chunks.clamp(2, MAX_VIEW_DISTANCE.into()), Ordering::Relaxed);
+    }
+
+    fn distance(setting: &AtomicU32) -> NonZero<u8> {
+        u8::try_from(setting.load(Ordering::Relaxed))
+            .ok()
+            .and_then(NonZero::new)
+            .unwrap_or(NonZero::<u8>::MAX)
+    }
+
+    /// `DedicatedServer.setEntityBroadcastRangePercentage`.
+    pub fn set_entity_broadcast_range(&self, percentage: u32) {
+        self.management_hub
+            .settings
+            .entity_broadcast_range
+            .store(percentage.clamp(10, 1000), Ordering::Relaxed);
+    }
+
+    /// `MinecraftServer.getScaledTrackingDistance`, in blocks.
+    #[must_use]
+    pub fn scaled_tracking_distance(&self, range: u32) -> u32 {
+        let percentage = &self.management_hub.settings.entity_broadcast_range;
+        percentage.load(Ordering::Relaxed) * range / 100
+    }
+
+    /// Tells the players a changed view or simulation distance, and loads their chunks by it.
+    fn apply_distances(&self) {
+        let (view, simulation) = (self.view_distance(), self.simulation_distance());
+        let sent = self.sent_distances.swap((view.get(), simulation.get()));
+        if sent == (view.get(), simulation.get()) {
+            return;
+        }
+        if sent.0 != view.get() {
+            self.broadcast_packet_all(&CSetChunkCacheRadius::new(view.get().into()));
+        }
+        if sent.1 != simulation.get() {
+            self.broadcast_packet_all(&CSetSimulationDistance::new(simulation.get().into()));
+        }
+        for world in self.worlds.load().iter() {
+            for player in world.players.load().iter() {
+                chunker::update_position(player);
+            }
+        }
     }
 
     /// `IntegratedServer.tickPaused`: the players' packets come in and what is

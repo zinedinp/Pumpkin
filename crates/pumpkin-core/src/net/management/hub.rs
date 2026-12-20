@@ -66,7 +66,9 @@ impl ManagementSettings {
             operator_user_permission_level: AtomicU8::new(basic.op_permission_level as u8),
             hide_online_players: AtomicBool::new(false),
             status_replies: AtomicBool::new(true),
-            entity_broadcast_range: AtomicU32::new(100),
+            entity_broadcast_range: AtomicU32::new(
+                basic.entity_broadcast_range_percentage.clamp(10, 1000),
+            ),
         }
     }
 }

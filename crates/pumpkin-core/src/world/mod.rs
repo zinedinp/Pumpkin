@@ -901,9 +901,10 @@ impl World {
         reason = "active chunk tracking combines players and force tickets"
     )]
     pub fn update_active_chunks(self: &Arc<Self>) {
-        let sim_dist = self.server.upgrade().map_or(16, |s| {
-            s.advanced_config.networking.java.simulation_distance.get()
-        }) as i32;
+        let sim_dist = self
+            .server
+            .upgrade()
+            .map_or(16, |s| s.simulation_distance().get()) as i32;
         let players = self.players.load();
         let mut forced_chunks = self
             .forced_chunks
@@ -4956,20 +4957,8 @@ impl World {
                     .max_players
                     .try_into()
                     .unwrap_or(u16::MAX.into()),
-                server
-                    .advanced_config
-                    .networking
-                    .java
-                    .view_distance
-                    .get()
-                    .into(), //  TODO: view distance
-                server
-                    .advanced_config
-                    .networking
-                    .java
-                    .simulation_distance
-                    .get()
-                    .into(), // TODO: sim view dinstance
+                server.view_distance().get().into(),
+                server.simulation_distance().get().into(),
                 false,
                 // `PlayerList.placeNewPlayer`: `!immediate_respawn`.
                 !self.level_info.load().game_rules.immediate_respawn,
@@ -13572,6 +13561,54 @@ mod tests {
         assert_eq!(stack.item_count, 7);
 
         reopened.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn changed_distances_reach_a_player_standing_still()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use pumpkin_world::chunk_system::ChunkLoading;
+
+        let folder = tempfile::tempdir()?;
+        let server = crate::entity::ai::test_support::server(&folder).await?;
+        let world = server
+            .worlds
+            .load()
+            .first()
+            .cloned()
+            .ok_or("missing overworld")?;
+        let (player, _peer) =
+            crate::entity::ai::test_support::java_sound_recipient(&server, &world, "watcher")?;
+        let mut config = (**player.config.load()).clone();
+        config.view_distance = std::num::NonZero::new(12).ok_or("zero")?;
+        player.config.store(std::sync::Arc::new(config));
+        world
+            .players
+            .store(std::sync::Arc::new(vec![player.clone()]));
+        super::chunker::update_position(&player);
+
+        let held_simulation = || {
+            player
+                .held_chunk_tickets
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .and_then(|(_, _, simulation)| simulation)
+        };
+        server.set_view_distance(5);
+        server.tick();
+        assert_eq!(player.watched_section.load().view_distance.get(), 5);
+        server.set_view_distance(9);
+        server.set_simulation_distance(6);
+        server.tick();
+        assert_eq!(player.watched_section.load().view_distance.get(), 9);
+        let level = ChunkLoading::get_level_from_simulation_distance;
+        assert_eq!(held_simulation(), Some(level(6)));
+        server.set_simulation_distance(3);
+        server.tick();
+        assert_eq!(held_simulation(), Some(level(3)));
+
+        server.set_entity_broadcast_range(250);
+        assert_eq!(server.scaled_tracking_distance(160), 400);
         Ok(())
     }
 

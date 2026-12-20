@@ -693,8 +693,9 @@ impl TrackedEntity {
         }
     }
 
+    /// `TrackedEntity.getEffectiveRange`, in blocks.
     #[must_use]
-    pub fn get_effective_range(&self) -> u32 {
+    pub fn get_effective_range(&self, world: &World) -> u32 {
         let mut effective_range = self.tracking_range;
         let mut passengers = Vec::new();
         Self::collect_indirect_passengers(&self.entity, &mut passengers);
@@ -704,7 +705,11 @@ impl TrackedEntity {
                 effective_range = passenger_range;
             }
         }
-        effective_range
+        let blocks = effective_range * 16;
+        world
+            .server
+            .upgrade()
+            .map_or(blocks, |server| server.scaled_tracking_distance(blocks))
     }
 
     fn broadcast_to_player(&self, player: &Player) -> bool {
@@ -714,7 +719,7 @@ impl TrackedEntity {
         })
     }
 
-    pub fn update_player(&self, player: &Arc<Player>, _world: &World) {
+    pub fn update_player(&self, player: &Arc<Player>, world: &World) {
         if player.get_entity().entity_id == self.entity_id {
             return;
         }
@@ -736,7 +741,7 @@ impl TrackedEntity {
             player_vd,
             entity_chunk,
             entity_pos,
-            self.get_effective_range(),
+            self.get_effective_range(world),
             true,
         );
     }
@@ -756,7 +761,7 @@ impl TrackedEntity {
         let dz = player_pos.z - entity_pos.z;
         let dist_sq = dx.mul_add(dx, dz * dz);
 
-        let visible_range_blocks = f64::from((effective_range as i32).min(player_vd) * 16);
+        let visible_range_blocks = f64::from((effective_range as i32).min(player_vd * 16));
         let range_sq = visible_range_blocks * visible_range_blocks;
 
         if dist_sq <= range_sq && self.broadcast_to_player(player) {
@@ -792,7 +797,7 @@ impl TrackedEntity {
         self.remove_player(player);
     }
 
-    pub fn update_players(&self, players: &[Arc<Player>], _world: &World) {
+    pub fn update_players(&self, players: &[Arc<Player>], world: &World) {
         if players.is_empty() {
             return;
         }
@@ -814,7 +819,7 @@ impl TrackedEntity {
             let (entity_pos, effective_range) = *lazy_state.get_or_insert_with(|| {
                 (
                     self.entity.get_entity().pos.load(),
-                    self.get_effective_range(),
+                    self.get_effective_range(world),
                 )
             });
             let player_pos = player_entity.pos.load();
@@ -835,6 +840,7 @@ impl TrackedEntity {
         &self,
         snapshots: &[PlayerViewSnapshot<'_>],
         chunk_changed: bool,
+        world: &World,
     ) {
         if snapshots.is_empty() {
             return;
@@ -855,7 +861,7 @@ impl TrackedEntity {
             let (entity_pos, effective_range) = *lazy_state.get_or_insert_with(|| {
                 (
                     self.entity.get_entity().pos.load(),
-                    self.get_effective_range(),
+                    self.get_effective_range(world),
                 )
             });
             self.update_player_in_view(
@@ -2153,7 +2159,7 @@ impl EntityTracker {
                 } else {
                     *moved_slot = true;
                     let chunk_changed = old_pos.x != new_pos.x || old_pos.z != new_pos.z;
-                    tracked.update_players_from_snapshots(&all_snapshots, chunk_changed);
+                    tracked.update_players_from_snapshots(&all_snapshots, chunk_changed, world);
                     if section_changed {
                         tracked.last_section_pos.store(new_pos);
                     }
@@ -2173,7 +2179,7 @@ impl EntityTracker {
                 .zip(entity_moved.par_iter())
                 .for_each(|(tracked, &moved)| {
                     if !moved {
-                        tracked.update_players_from_snapshots(&moved_snapshots, false);
+                        tracked.update_players_from_snapshots(&moved_snapshots, false, world);
                     }
                 });
         }

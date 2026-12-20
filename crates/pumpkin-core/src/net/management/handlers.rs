@@ -1096,12 +1096,8 @@ async fn execute_method(
         }
         "minecraft:serversettings/view_distance/set" => {
             let dist: u32 = parse_param(params, "distance")?;
-            server
-                .management_hub
-                .settings
-                .view_distance
-                .store(dist, Ordering::Relaxed);
-            Ok(json!(dist))
+            server.set_view_distance(dist);
+            Ok(json!(server.view_distance()))
         }
 
         "minecraft:serversettings/simulation_distance" => {
@@ -1116,12 +1112,8 @@ async fn execute_method(
         }
         "minecraft:serversettings/simulation_distance/set" => {
             let dist: u32 = parse_param(params, "distance")?;
-            server
-                .management_hub
-                .settings
-                .simulation_distance
-                .store(dist, Ordering::Relaxed);
-            Ok(json!(dist))
+            server.set_simulation_distance(dist);
+            Ok(json!(server.simulation_distance()))
         }
 
         "minecraft:serversettings/accept_transfers" => {
@@ -1242,12 +1234,14 @@ async fn execute_method(
         }
         "minecraft:serversettings/entity_broadcast_range/set" => {
             let pts: u32 = parse_param(params, "percentage_points")?;
-            server
-                .management_hub
-                .settings
-                .entity_broadcast_range
-                .store(pts, Ordering::Relaxed);
-            Ok(json!(pts))
+            server.set_entity_broadcast_range(pts);
+            Ok(json!(
+                server
+                    .management_hub
+                    .settings
+                    .entity_broadcast_range
+                    .load(Ordering::Relaxed)
+            ))
         }
 
         // ==========================================
