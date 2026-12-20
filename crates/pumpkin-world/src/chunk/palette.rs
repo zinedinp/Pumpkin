@@ -1404,7 +1404,10 @@ impl BlockPalette {
         }))
     }
 
-    pub(crate) fn read_pump_binary(buf: &mut &[u8]) -> Result<Self, super::ChunkParsingError> {
+    pub(crate) fn read_pump_binary(
+        buf: &mut &[u8],
+        state: impl Fn(u16) -> BlockStateId,
+    ) -> Result<Self, super::ChunkParsingError> {
         use bytes::Buf;
 
         if !buf.has_remaining() {
@@ -1419,7 +1422,7 @@ impl BlockPalette {
                         "Unexpected EOF reading homogeneous block palette".into(),
                     ));
                 }
-                Ok(Self::Homogeneous(BlockStateId::new_or_air(buf.get_u16())))
+                Ok(Self::Homogeneous(state(buf.get_u16())))
             }
             1 => {
                 if buf.remaining() < 2 {
@@ -1437,7 +1440,7 @@ impl BlockPalette {
                 }
                 let mut palette = Vec::with_capacity(palette_len);
                 for _ in 0..palette_len {
-                    palette.push(BlockStateId::new_or_air(buf.get_u16()));
+                    palette.push(state(buf.get_u16()));
                     buf.advance(2);
                 }
                 let read = Self::from_saved_indices(&palette, &buf[..Self::VOLUME]);
@@ -1453,7 +1456,7 @@ impl BlockPalette {
                 let mut cube =
                     Box::new([[[BlockStateId::AIR; Self::SIZE]; Self::SIZE]; Self::SIZE]);
                 for slot in cube.as_flattened_mut().as_flattened_mut() {
-                    *slot = BlockStateId::new_or_air(buf.get_u16());
+                    *slot = state(buf.get_u16());
                 }
                 Ok(Self::from_cube(cube))
             }
@@ -1845,7 +1848,8 @@ mod tests {
         encoded.put_u16(air.as_u16());
         encoded.put_u16(BlockPalette::VOLUME as u16);
         encoded.resize(encoded.len() + BlockPalette::VOLUME, 0);
-        let palette = BlockPalette::read_pump_binary(&mut encoded.as_slice())?;
+        let palette =
+            BlockPalette::read_pump_binary(&mut encoded.as_slice(), BlockStateId::new_or_air)?;
         assert!(palette.iter().all(|value| value == plate));
         assert!(palette.contains_matching(|value| value == plate));
         assert!(!palette.contains_matching(|value| value == air));
@@ -2054,7 +2058,8 @@ mod tests {
 
         let mut bytes = Vec::new();
         palette.write_pump_binary(&mut bytes);
-        let read = BlockPalette::read_pump_binary(&mut bytes.as_slice()).unwrap();
+        let read = BlockPalette::read_pump_binary(&mut bytes.as_slice(), BlockStateId::new_or_air)
+            .unwrap();
         assert_eq!(read.get(1, 2, 3), id);
 
         let disk = BlockPalette::from_disk_nbt(palette.to_disk_nbt());

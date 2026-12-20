@@ -32,6 +32,7 @@ use super::{
     palette::{BiomePalette, BlockPalette},
 };
 pub mod anvil;
+mod legacy;
 pub mod linear;
 pub mod pump;
 mod zstd;
@@ -1439,7 +1440,8 @@ impl ChunkData {
 
         let data_version = buf.get_i32();
         check_chunk_data_version(data_version)?;
-        if !is_v4 && data_version < WORLD_DATA_VERSION {
+        let legacy_ids = legacy::remap_for(data_version);
+        if !is_v4 && data_version < WORLD_DATA_VERSION && legacy_ids.is_none() {
             // Legacy PCHK v1/v2/v3 payloads store raw numeric IDs tied to a single DataVersion.
             return Err(ChunkParsingError::UnsupportedDataVersion(data_version));
         }
@@ -1555,6 +1557,11 @@ impl ChunkData {
             }
         };
 
+        let mut numeric_ids = legacy::NumericIds::new(legacy_ids);
+        if !is_v4 && flags & legacy::MOD_BLOCKS_FLAG != 0 {
+            numeric_ids.read_mod_blocks(&mut buf)?;
+        }
+
         let (v4_tables, biome_ids) = if is_v4 {
             (
                 Some((
@@ -1568,7 +1575,8 @@ impl ChunkData {
         } else {
             let biome_ids = (version == PUMP_CHUNK_VERSION_NAMED_BIOMES)
                 .then(|| read_pump_biome_names(&mut buf, &mut resolve))
-                .transpose()?;
+                .transpose()?
+                .or_else(|| legacy_ids.map(|legacy| *legacy.biomes()));
             (None, biome_ids)
         };
 
@@ -1597,7 +1605,9 @@ impl ChunkData {
                 )?);
                 biome_palettes.push(BiomePalette::read_pump_binary_v4(&mut buf, biome_table)?);
             } else {
-                block_palettes.push(BlockPalette::read_pump_binary(&mut buf)?);
+                block_palettes.push(BlockPalette::read_pump_binary(&mut buf, |raw| {
+                    numeric_ids.block_state(raw)
+                })?);
                 biome_palettes.push(BiomePalette::read_pump_binary(
                     &mut buf,
                     biome_ids.as_ref(),
@@ -1677,7 +1687,7 @@ impl ChunkData {
                     ))
                 })?
             } else {
-                BlockId::new(raw_id).map(Block::from_id)
+                numeric_ids.block(raw_id)
             };
             if let Ok(priority) = TickPriority::try_from(priority)
                 && let Some(value) = block
@@ -1722,7 +1732,7 @@ impl ChunkData {
                     ))
                 })?
             } else {
-                Fluid::from_id(raw_id)
+                numeric_ids.fluid(raw_id)
             };
             if let Ok(priority) = TickPriority::try_from(priority)
                 && let Some(value) = fluid
