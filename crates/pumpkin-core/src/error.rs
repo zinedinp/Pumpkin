@@ -1,5 +1,7 @@
+use pumpkin_data::translation::java as translation;
 use pumpkin_inventory::InventoryError;
 use pumpkin_protocol::ser::ReadingError;
+use pumpkin_util::text::TextComponent;
 use pumpkin_world::data::player_data::PlayerDataError;
 use std::fmt::Display;
 use tracing::Level;
@@ -16,6 +18,21 @@ pub trait PumpkinError: Send + std::error::Error + Display {
     fn severity(&self) -> Level;
 
     fn client_kick_reason(&self) -> Option<String>;
+}
+
+/// The kick reason vanilla's `Connection` gives a packet that failed: a packet it
+/// could not read names its cause, any other failure is a protocol error.
+#[must_use]
+pub fn packet_error_reason(error: &(dyn PumpkinError + 'static)) -> TextComponent {
+    let cause: &(dyn std::error::Error + 'static) = error;
+    if cause.is::<ReadingError>() {
+        TextComponent::translate(
+            translation::DISCONNECT_GENERICREASON,
+            vec![TextComponent::text(format!("Internal Exception: {error}"))],
+        )
+    } else {
+        TextComponent::translate(translation::DISCONNECT_PACKETERROR, Vec::new())
+    }
 }
 
 impl<ErrorType: PumpkinError + 'static> From<ErrorType> for Box<dyn PumpkinError> {

@@ -3670,9 +3670,7 @@ impl Player {
                             if let Some(kick_reason) = e.client_kick_reason() {
                                 client.try_kick(&TextComponent::text(kick_reason));
                             } else {
-                                client.try_kick(&TextComponent::text(format!(
-                                    "Error while handling incoming packet {e}"
-                                )));
+                                client.try_kick(&crate::error::packet_error_reason(e.as_ref()));
                             }
                         }
                         log_at_level!(
