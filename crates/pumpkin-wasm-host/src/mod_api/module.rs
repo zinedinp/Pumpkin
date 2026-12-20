@@ -24,8 +24,6 @@ pub const MODULE_WORLD: &str = "mod-server:module@0.3.0/module";
 pub const LOOK_WORLD: &str = "mod-server:module@0.3.0/look-provider";
 /// The optional channel handler world, as a native library names it.
 pub const CHANNEL_WORLD: &str = "mod-server:module@0.3.0/channel-handler";
-/// The plugin world a module that uses the plugin API exports too.
-pub const PLUGIN_WORLD: &str = "pumpkin:plugin@0.2.0/plugin";
 
 /// How often the mod engine's epoch advances. A Wasm module running past its deadline traps,
 /// and the host turns it off; native modules cannot be interrupted.

@@ -7,7 +7,9 @@ use std::{
 use pumpkin::DedicatedServerOptions;
 use pumpkin_config::{LoadConfiguration, PumpkinConfig};
 use pumpkin_core::{
-    PumpkinServer, SERVER_EXIT_CODE, data::VanillaData, plugin::loader::PluginLoader,
+    PumpkinServer, SERVER_EXIT_CODE,
+    data::VanillaData,
+    plugin::{loader::PluginLoader, mods::ModHost},
 };
 use pumpkin_data::packet::CURRENT_MC_VERSION;
 use pumpkin_util::text::{TextComponent, color::NamedColor};
@@ -32,6 +34,21 @@ pub async fn run(options: DedicatedServerOptions) {
     let vanilla_data = VanillaData::load();
 
     pumpkin_core::init_logger(&config.advanced);
+
+    let wasm_loader = Arc::new(WasmPluginLoader::new(
+        config.advanced.plugins.verify_signatures,
+    ));
+    let mods_config = pumpkin_wasm_host::ModsConfig::load(&exec_dir);
+    let mod_host: Arc<dyn ModHost> = Arc::new(wasm_loader.mod_host(mods_config));
+    // Both rewrite chunks by block name: a mod's blocks must be known, or they turn to air.
+    if options.convert_world.is_some() || options.force_upgrade {
+        let host = mod_host.clone();
+        let prepared = tokio::task::spawn_blocking(move || host.prepare()).await;
+        if let Err(err) = prepared.map_err(|err| err.to_string()).flatten() {
+            tracing::error!("Zip mods: {err}");
+            exit(1);
+        }
+    }
 
     if let Some(target_arg) = options.convert_world {
         let anvil_default = match &config.advanced.world.chunk {
@@ -113,13 +130,62 @@ pub async fn run(options: DedicatedServerOptions) {
     }
     print_support_links_and_warning();
 
-    let wasm_loader = Arc::new(WasmPluginLoader::new(
-        config.advanced.plugins.verify_signatures,
-    ));
+    let world_dir = exec_dir.join(config.basic.get_world_path());
+    if options.force_upgrade {
+        let anvil_cfg = match &config.advanced.world.chunk {
+            pumpkin_config::chunk::ChunkConfig::Anvil(cfg) => cfg.clone(),
+            _ => pumpkin_config::chunk::AnvilChunkConfig::default(),
+        };
+        let upgrade_dir = world_dir.clone();
+        info!("Forcing world upgrade for {}...", upgrade_dir.display());
+        let upgrade_started = Instant::now();
+        match tokio::task::spawn_blocking(move || {
+            pumpkin_world::chunk::io::converter::force_upgrade_world(&upgrade_dir, &anvil_cfg)
+        })
+        .await
+        {
+            Ok(Ok(stats)) => {
+                info!(
+                    "Force-upgraded {} chunk(s) across {} region(s) in {}ms",
+                    stats.chunks_converted,
+                    stats.regions_converted,
+                    upgrade_started.elapsed().as_millis()
+                );
+            }
+            Ok(Err(err)) => {
+                tracing::error!("World force-upgrade failed: {err}");
+                exit(1);
+            }
+            Err(err) => {
+                tracing::error!("World force-upgrade task panicked: {err}");
+                exit(1);
+            }
+        }
+    } else {
+        match tokio::task::spawn_blocking(move || {
+            pumpkin_world::chunk::io::converter::upgrade_pump_world(&world_dir)
+        })
+        .await
+        {
+            Ok(Ok(stats)) if stats.chunks_converted > 0 => {
+                info!(
+                    "Upgraded {} legacy .pump chunk(s) across {} region(s) to PUMP 1.1",
+                    stats.chunks_converted, stats.regions_converted
+                );
+            }
+            Ok(Ok(_)) => {}
+            Ok(Err(err)) => {
+                tracing::error!("Failed to upgrade legacy .pump chunks: {err}");
+                exit(1);
+            }
+            Err(err) => {
+                tracing::error!("Legacy .pump upgrade task panicked: {err}");
+                exit(1);
+            }
+        }
+    }
+
     let native_wit_loader = Arc::new(wasm_loader.native_wit_loader());
-    let mods_config = pumpkin_wasm_host::ModsConfig::load(&exec_dir);
-    let mod_host: Option<Arc<dyn pumpkin_core::plugin::mods::ModHost>> =
-        Some(Arc::new(wasm_loader.mod_host(mods_config)));
     let plugin_loaders: Vec<Arc<dyn PluginLoader>> = vec![wasm_loader, native_wit_loader];
 
     let pumpkin_server = PumpkinServer::new(
@@ -128,7 +194,7 @@ pub async fn run(options: DedicatedServerOptions) {
         config.telemetry,
         vanilla_data,
         plugin_loaders,
-        mod_host,
+        Some(mod_host),
         true,
     )
     .await

@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use crate::mod_api::module::{
-    self as mod_module, PLUGIN_WORLD, ServerModule, instantiate_component, prepare_component,
+    self as mod_module, ServerModule, instantiate_component, prepare_component,
 };
 use crate::{
     concurrent_store::{self, LegacyStore, LegacySyncReentry, TokioSpawner},
@@ -183,12 +183,15 @@ impl WasmModHost {
 
         let (module, metadata) = match module.kind {
             ModuleKind::Wasm => self.load_wasm(setup, &module.path, state).await?,
-            ModuleKind::Native
-                if pumpkin_mod_native::exports_native_wit_world(&module.path, PLUGIN_WORLD) =>
-            {
-                self.load_native_plugin(&module.path, state).await?
+            ModuleKind::Native => {
+                match pumpkin_native_wit::detect_native_wit_world_version(&module.path) {
+                    Some(version) => {
+                        self.load_native_plugin(&module.path, state, version)
+                            .await?
+                    }
+                    None => (load_native(setup, &module.path, state)?, None),
+                }
             }
-            ModuleKind::Native => (load_native(setup, &module.path, state)?, None),
         };
 
         let context = if let Some(metadata) = metadata {
@@ -272,15 +275,11 @@ impl WasmModHost {
         state: PluginHostState,
     ) -> wasmtime::Result<(ServerModule, Option<PluginMetadata>)> {
         let bytes = std::fs::read(path)?;
-        let uses_plugin = match scan_component_names(&bytes)?.metadata_version {
-            None => false,
-            Some(version) if version.starts_with("0.2.") => true,
-            Some(version) => {
-                return Err(wasmtime::Error::msg(format!(
-                    "it uses plugin API {version}; a mod's module can use 0.2 only"
-                )));
-            }
-        };
+        let plugin_version = scan_component_names(&bytes)?.metadata_version;
+        if let Some(version) = &plugin_version {
+            check_plugin_version(version)?;
+        }
+        let uses_plugin = plugin_version.is_some();
         let component = runtime::load_component(&setup.engine, &bytes, &setup.cache_dir)?;
         let linker = if uses_plugin {
             &setup.plugin_linker
@@ -310,7 +309,14 @@ impl WasmModHost {
             None => Arc::new(()),
         };
         let store = self.start_store(store).await?;
-        let plugin = self.wrap(store, plugin_instance, "wasm").await?;
+        let plugin = self
+            .wrap(
+                store,
+                plugin_instance,
+                plugin_version.unwrap_or_default(),
+                "wasm",
+            )
+            .await?;
         Ok((
             ServerModule::Wasm {
                 plugin,
@@ -327,7 +333,9 @@ impl WasmModHost {
         &self,
         path: &Path,
         state: PluginHostState,
+        version: String,
     ) -> wasmtime::Result<(ServerModule, Option<PluginMetadata>)> {
+        check_plugin_version(&version)?;
         let engine = runtime::NATIVE_CONCURRENT_ENGINE
             .as_ref()
             .map_err(|error| wasmtime::Error::msg(error.clone()))?;
@@ -347,6 +355,7 @@ impl WasmModHost {
             .wrap(
                 store,
                 Arc::clone(&plugin) as Arc<dyn Any + Send + Sync>,
+                version,
                 "native-wit",
             )
             .await?;
@@ -383,15 +392,17 @@ impl WasmModHost {
     }
 
     /// The plugin wrapper the plugin host functions find through the store data.
+    /// `api_version` is empty for a module without the plugin API.
     async fn wrap(
         &self,
         store: LegacyStore,
         plugin_instance: Arc<dyn Any + Send + Sync>,
+        api_version: String,
         language: &str,
     ) -> wasmtime::Result<Arc<WasmPlugin>> {
         let plugin = Arc::new(WasmPlugin {
             plugin_instance,
-            api_version: "0.2.0".to_owned(),
+            api_version,
             binding_language: Some(language.to_owned()),
             store,
             task_scheduler: Arc::clone(&self.task_scheduler),
@@ -403,6 +414,16 @@ impl WasmModHost {
             .await?;
         Ok(plugin)
     }
+}
+
+/// A mod's module can use the plugin API in version 0.2 only.
+fn check_plugin_version(version: &str) -> wasmtime::Result<()> {
+    if version.starts_with("0.2.") {
+        return Ok(());
+    }
+    Err(wasmtime::Error::msg(format!(
+        "it uses plugin API {version}; a mod's module can use 0.2 only"
+    )))
 }
 
 /// A native library without the plugin API, on a store of its own.

@@ -74,10 +74,9 @@ fn can_swap(player: &Arc<Player>, use_item_on: &SUseItemOn) -> bool {
     let (block, state) = world.get_block_and_state(&pos);
     let gamemode = player.gamemode.load();
     if state.is_air()
-        || world
-            .server
-            .upgrade()
-            .is_none_or(|server| !player.may_destroy_block(&server, block))
+        || world.server.upgrade().is_none_or(|server| {
+            !player.may_destroy_block(&server, block, &player.inventory().held_item())
+        })
     {
         return false;
     }

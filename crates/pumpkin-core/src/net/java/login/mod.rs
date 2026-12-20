@@ -45,3 +45,5 @@ pub mod plugin_response;
 
 /// The message id of the mod host's login query ([`crate::plugin::mods::ModHost::login_query`]).
 const MODS_QUERY_ID: i32 = 0x6d6f_6473;
+#[cfg(test)]
+mod tests;
