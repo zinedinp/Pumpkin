@@ -249,8 +249,10 @@ interface java-packets {
   record s-debug-sample-subscription {
     sample-type: s32,
   }
+  /// `ServerboundDebugSubscriptionRequestPacket`: the whole set of debug
+  /// subscriptions the client wants, as `debug_subscription` registry ids.
   record s-debug-subscription-request {
-    sample-type: s32,
+    subscriptions: list<s32>,
   }
   record s-edit-book {
     slot: s32,
@@ -2482,6 +2484,8 @@ interface java-packets {
     /// Minecraft protocol.
     s-custom-payload(s-custom-payload),
     s-debug-sample-subscription(s-debug-sample-subscription),
+    /// `ServerboundDebugSubscriptionRequestPacket`: the whole set of debug
+    /// subscriptions the client wants, as `debug_subscription` registry ids.
     s-debug-subscription-request(s-debug-subscription-request),
     s-edit-book(s-edit-book),
     s-entity-tag-query(s-entity-tag-query),

@@ -228,6 +228,18 @@ fn get_type_info(ty: &syn::Type) -> (String, bool, bool) {
             {
                 return ("BoxedU8Slice".to_string(), false, false);
             }
+            // `Vec<VarInt>` maps like `&[VarInt]`, to `list<s32>`.
+            if segment.ident == "Vec"
+                && let syn::PathArguments::AngleBracketed(args) = &segment.arguments
+                && let Some(syn::GenericArgument::Type(syn::Type::Path(inner))) = args.args.first()
+                && inner
+                    .path
+                    .segments
+                    .last()
+                    .is_some_and(|segment| segment.ident == "VarInt")
+            {
+                return ("VarInt".to_string(), false, true);
+            }
             (segment.ident.to_string(), false, false)
         }
         syn::Type::Reference(tr) => {

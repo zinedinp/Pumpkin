@@ -2,18 +2,17 @@
 use super::*;
 
 impl JavaClient {
+    /// `ServerPlayer.requestDebugSubscriptions`: the packet holds the whole set, so
+    /// leaving tick time out unsubscribes. Permissions are checked when sending.
     pub fn handle_debug_subscription_request(
         &self,
         player: &Arc<Player>,
         packet: &pumpkin_protocol::java::server::play::SDebugSubscriptionRequest,
     ) {
-        if player.permission_lvl.load() >= PermissionLvl::Two
-            && packet.sample_type.0
-                == pumpkin_protocol::java::server::play::SDebugSubscriptionRequest::TICK_TIME
-        {
-            player
-                .subscribed_debug_sample
-                .store(true, Ordering::Relaxed);
-        }
+        player.subscribed_debug_sample.store(
+            packet
+                .wants(pumpkin_protocol::java::server::play::SDebugSubscriptionRequest::TICK_TIME),
+            Ordering::Relaxed,
+        );
     }
 }

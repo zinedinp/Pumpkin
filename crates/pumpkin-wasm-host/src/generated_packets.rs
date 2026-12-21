@@ -1399,7 +1399,7 @@ pub fn deserialize_java_serverbound_packet(
                 let p = <pumpkin_protocol::java::server::play::SDebugSubscriptionRequest as pumpkin_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SDebugSubscriptionRequest(
                     crate::pumpkin::plugin::java_packets::SDebugSubscriptionRequest {
-                        sample_type: p.sample_type.0.try_into().ok()?,
+                        subscriptions: p.subscriptions.iter().map(|v| v.0 as _).collect(),
                     },
                 ))
             }
