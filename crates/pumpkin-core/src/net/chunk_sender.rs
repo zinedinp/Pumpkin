@@ -27,6 +27,8 @@ const MIN_CHUNKS_PER_TICK: f32 = 0.01;
 const MAX_CHUNKS_PER_TICK: f32 = 64.0;
 const INITIAL_CHUNKS_PER_TICK: f32 = 9.0;
 const MAX_CONCURRENT_BATCHES: u16 = 10;
+/// Pending chunks up to which the sender picks the nearest directly, at least.
+const SORT_PENDING_MIN: usize = 16;
 /// Encode attempts per chunk before a Bedrock dispatch is given up on.
 const MAX_ENCODE_ATTEMPTS: u8 = 3;
 /// Ticks a chunk cancelled by `ChunkSend` waits before it is offered again.
@@ -414,20 +416,28 @@ impl ChunkSender {
         let quota_limit = self.send_quota.floor() as usize;
         let mut ready = Vec::with_capacity(quota_limit);
 
-        // If pending_chunks is small, sorting it directly avoids scanning offsets.
-        if self.pending_chunks.len() <= 16 {
-            let mut sorted: Vec<Vector2<i32>> = self.pending_chunks.iter().copied().collect();
-            sorted.sort_unstable_by_key(|pos| {
+        let view = Cylindrical::new(center, view_distance).all_chunks_within();
+        // A few pending (the edge after a step): pick the nearest loaded ones directly
+        // rather than scanning the whole view for them.
+        if self.pending_chunks.len() <= SORT_PENDING_MIN.max(view.len() / 8) {
+            let distance = |pos: &Vector2<i32>| {
                 let dx = (pos.x - center.x).unsigned_abs() as u64;
                 let dz = (pos.y - center.y).unsigned_abs() as u64;
                 dx * dx + dz * dz
-            });
+            };
+            let mut nearest: Vec<Vector2<i32>> = self
+                .pending_chunks
+                .iter()
+                .copied()
+                .filter(|pos| level.loaded_chunks.contains_key(pos))
+                .collect();
+            if quota_limit > 0 && nearest.len() > quota_limit {
+                nearest.select_nth_unstable_by_key(quota_limit - 1, distance);
+            }
+            nearest.truncate(quota_limit);
+            nearest.sort_unstable_by_key(distance);
 
-            for pos in sorted {
-                if ready.len() >= quota_limit {
-                    break;
-                }
-
+            for pos in nearest {
                 if let Some(chunk) = level.loaded_chunks.get(&pos) {
                     ready.push(PreparedChunk {
                         position: pos,
@@ -436,14 +446,13 @@ impl ChunkSender {
                 }
             }
         } else {
-            // Re-use precompiled cylindrical chunk view LUT which is already sorted center-outward.
-            let offsets = Cylindrical::get_offsets(view_distance.get());
-            for &(dx, dy) in offsets {
+            // Most of the view pending (a join): the cached view, sorted center-outward,
+            // finds the near ones first.
+            for pos in view {
                 if ready.len() >= quota_limit {
                     break;
                 }
 
-                let pos = Vector2::new(center.x + i32::from(dx), center.y + i32::from(dy));
                 if self.pending_chunks.contains(&pos)
                     && let Some(chunk) = level.loaded_chunks.get(&pos)
                 {

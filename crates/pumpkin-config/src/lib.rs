@@ -109,8 +109,8 @@ impl<'de> FromToml<'de> for PumpkinConfig {
     }
 }
 
-/// Largest chunk view accepted for Java and Bedrock players.
-pub const MAX_VIEW_DISTANCE: u8 = 64;
+/// Largest chunk view accepted for Java and Bedrock players; Melon's unlocked render distance.
+pub const MAX_VIEW_DISTANCE: u8 = 128;
 
 impl LoadConfiguration for PumpkinConfig {
     fn get_path() -> &'static Path {

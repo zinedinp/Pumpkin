@@ -44,9 +44,9 @@ impl ChunkLoading {
             let Some(&level) = levels.iter().min() else {
                 continue;
             };
-            let range = (Self::MAX_LEVEL - level - 1).max(0) as u8;
+            let range = Self::ring_count(level);
             for r in 0..=range {
-                let ring_level = level + r as i8;
+                let ring_level = level.wrapping_add_unsigned(r);
                 for (dx, dy) in ticket_ring(r) {
                     let new_pos = ticket_pos.add_raw(dx, dy);
                     let i = temp.entry(new_pos).or_insert(Self::MAX_LEVEL);
@@ -120,7 +120,15 @@ impl ChunkLoading {
     #[inline]
     #[must_use]
     pub const fn get_level_from_view_distance(view_distance: u8) -> i8 {
-        Self::FULL_CHUNK_LEVEL - (view_distance as i8)
+        // In `i16`: a 128-chunk view's 129 is no `i8`; its level, -86, is.
+        (Self::FULL_CHUNK_LEVEL as i16 - view_distance as i16) as i8
+    }
+
+    /// The rings a ticket of `level` reaches below `MAX_LEVEL`; in `i16`, as a wide view's
+    /// level is far enough below zero to overflow `i8` there.
+    const fn ring_count(level: i8) -> u8 {
+        let rings = Self::MAX_LEVEL as i16 - level as i16 - 1;
+        if rings > 0 { rings as u8 } else { 0 }
     }
 
     #[inline]
@@ -224,9 +232,9 @@ impl ChunkLoading {
             return;
         }
 
-        let max_range = (Self::MAX_LEVEL - level - 1).max(0) as u8;
+        let max_range = Self::ring_count(level);
         for r in 0..=max_range {
-            let ring_level = level + r as i8;
+            let ring_level = level.wrapping_add_unsigned(r);
             for (dx, dy) in ticket_ring(r) {
                 let p = pos.add_raw(dx, dy);
                 match self.pos_level.entry(p) {
@@ -282,14 +290,14 @@ impl ChunkLoading {
             return;
         }
 
-        let range = (Self::MAX_LEVEL - old_level - 1).max(0) as u8;
+        let range = Self::ring_count(old_level);
 
         let nearby_tickets: Vec<(ChunkPos, i8)> = self
             .ticket
             .iter()
             .filter_map(|(&t_pos, levels)| {
                 let &min_lvl = levels.iter().min()?;
-                let t_range = (Self::MAX_LEVEL - min_lvl - 1).max(0) as i32;
+                let t_range = i32::from(Self::ring_count(min_lvl));
                 ((t_pos.x - pos.x).abs() <= range as i32 + t_range
                     && (t_pos.y - pos.y).abs() <= range as i32 + t_range)
                     .then_some((t_pos, min_lvl))
@@ -297,7 +305,7 @@ impl ChunkLoading {
             .collect();
 
         for r in 0..=range {
-            let removed_contrib = old_level + r as i8;
+            let removed_contrib = old_level.wrapping_add_unsigned(r);
             for (dx, dy) in ticket_ring(r) {
                 let p = pos.add_raw(dx, dy);
                 let cur = *self.pos_level.get(&p).unwrap_or(&Self::MAX_LEVEL);
@@ -448,6 +456,22 @@ fn canceled_stage_changes_still_send_levels() {
     assert!(stages.is_empty());
     assert!(!levels.is_empty());
     assert!(loading.level_change.is_empty());
+}
+
+// A 128-chunk view's level, -86, is an `i8`, but its 135 rings and 129 are not.
+#[test]
+fn the_widest_view_ticket_reaches_its_last_ring() {
+    let mut loading = ChunkLoading::new(Arc::new(LevelChannel::new()));
+    let level = ChunkLoading::get_level_from_view_distance(129);
+    assert_eq!(level, -86);
+    let center = ChunkPos::new(0, 0);
+    loading.add_ticket(center, level);
+    let at = |x| loading.pos_level.get(&ChunkPos::new(x, 0)).copied();
+    assert_eq!(at(129), Some(ChunkLoading::FULL_CHUNK_LEVEL));
+    assert_eq!(at(134), Some(ChunkLoading::MAX_LEVEL - 1));
+    assert_eq!(at(135), None);
+    loading.remove_ticket(center, level);
+    assert!(loading.pos_level.is_empty());
 }
 
 #[test]
