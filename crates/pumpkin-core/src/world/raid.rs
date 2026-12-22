@@ -579,15 +579,34 @@ impl Raid {
         None
     }
 
+    /// `Raid.playSound`: each player within 64 blocks (horizontal) or in the raid bar
+    /// hears the horn 13 blocks away from them, towards `pos`, with one shared seed.
     pub fn play_sound(&self, world: &World, pos: BlockPos) {
-        let sound_pos = pos.to_centered_f64();
-        world.play_sound_fine(
-            Sound::EventRaidHorn,
-            pumpkin_data::sound::SoundCategory::Neutral,
-            &sound_pos,
-            64.0,
-            1.0,
-        );
+        let horn = pos.to_centered_f64();
+        let seed = rand::random::<i64>();
+        for player in world.players.load().iter() {
+            let player_pos = player.get_entity().pos.load();
+            let dx = horn.x - player_pos.x;
+            let dz = horn.z - player_pos.z;
+            #[expect(clippy::imprecise_flops, reason = "preserve Raid.playSound rounding")]
+            let distance = (dx * dx + dz * dz).sqrt();
+            if distance > 64.0 && !self.players_in_raid.contains(&player.gameprofile.id) {
+                continue;
+            }
+            let sound_pos = Vector3::new(
+                player_pos.x + 13.0 / distance * dx,
+                player_pos.y,
+                player_pos.z + 13.0 / distance * dz,
+            );
+            player.play_sound(
+                Sound::EventRaidHorn as u16,
+                pumpkin_data::sound::SoundCategory::Neutral,
+                &sound_pos,
+                64.0,
+                1.0,
+                seed,
+            );
+        }
     }
 
     pub fn update_players(&mut self, world: &World) {
