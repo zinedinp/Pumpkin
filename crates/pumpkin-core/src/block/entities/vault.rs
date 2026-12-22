@@ -1,8 +1,11 @@
 use super::BlockEntity;
+use super::trial_spawner::PlayerDetector;
 use crate::entity::Entity;
 use crate::entity::ai::util::RandomExt;
 use crate::entity::item::ItemEntity;
 use crate::world::World;
+use crate::world::loot::{LootContextParameters, generate_loot_from_handle};
+use indexmap::IndexSet;
 use pumpkin_data::Block;
 use pumpkin_data::block_properties::{VaultLikeProperties, VaultState};
 use pumpkin_data::entity::EntityType;
@@ -10,28 +13,203 @@ use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::world::WorldEvent;
 use pumpkin_nbt::compound::NbtCompound;
+use pumpkin_nbt::tag::NbtTag;
 use pumpkin_util::math::position::BlockPos;
 use pumpkin_util::math::vector3::Vector3;
-use pumpkin_world::world::BlockFlags;
-use rustc_hash::FxHashSet;
-use std::sync::{Arc, Mutex};
+use pumpkin_world::{chunk::io::Dirtiable, world::BlockFlags};
+use rand::RngExt;
+use std::sync::{Arc, Mutex, MutexGuard};
 use uuid::Uuid;
 
 /// `VaultBlockEntity.Server.UNLOCKING_DELAY_TICKS`
 const UNLOCKING_DELAY_TICKS: i64 = 14;
+/// `VaultBlockEntity.Server.DISPLAY_CYCLE_TICK_RATE`
+const DISPLAY_CYCLE_TICK_RATE: i64 = 20;
+/// `VaultState.UPDATE_CONNECTED_PLAYERS_TICK_RATE`
+const UPDATE_CONNECTED_PLAYERS_TICK_RATE: i64 = 20;
 /// `VaultState.DELAY_BEFORE_FIRST_EJECTION_TICKS`, `DELAY_BETWEEN_EJECTIONS_TICKS` and
 /// `DELAY_AFTER_LAST_EJECTION_TICKS` are all 20.
 const EJECTION_DELAY_TICKS: i64 = 20;
+/// `VaultServerData.MAX_REWARD_PLAYERS`
+const MAX_REWARD_PLAYERS: usize = 128;
+/// `VaultConfig.DEFAULT.lootTable()`: `BuiltInLootTables.TRIAL_CHAMBERS_REWARD`.
+const DEFAULT_LOOT_TABLE: &str = "minecraft:chests/trial_chambers/reward";
+/// `VaultConfig.DEFAULT.activationRange()`
+const DEFAULT_ACTIVATION_RANGE: f64 = 4.0;
+/// `VaultConfig.DEFAULT.deactivationRange()`
+const DEFAULT_DEACTIVATION_RANGE: f64 = 4.5;
+/// `VaultConfig.playerDetector`. `entitySelector` is always `SELECT_FROM_LEVEL`, the world's players.
+const PLAYER_DETECTOR: PlayerDetector = PlayerDetector::IncludingCreativePlayers;
 
-/// The ejection part of `VaultServerData`.
-#[derive(Default)]
-struct VaultEjection {
-    items_to_eject: Vec<ItemStack>,
-    total_ejections_needed: i32,
-    state_updating_resumes_at: i64,
+/// `UUIDUtil.CODEC_LINKED_SET` in a lenient field: one bad entry drops the whole set.
+fn read_uuid_set(nbt: &NbtCompound, name: &str) -> IndexSet<Uuid> {
+    nbt.get_list(name)
+        .and_then(|list| list.iter().map(NbtTag::extract_uuid).collect())
+        .unwrap_or_default()
 }
 
-impl VaultEjection {
+fn write_uuid_set(nbt: &mut NbtCompound, name: &str, uuids: &IndexSet<Uuid>) {
+    if !uuids.is_empty() {
+        nbt.put_list(name, uuids.iter().map(|id| NbtTag::uuid(*id)).collect());
+    }
+}
+
+/// `VaultConfig`, with `VaultConfig.DEFAULT` when the `config` tag is absent or invalid.
+struct VaultConfig {
+    /// The `config` compound as loaded, saved back unchanged.
+    raw: Option<NbtCompound>,
+    loot_table: String,
+    activation_range: f64,
+    deactivation_range: f64,
+    has_key_item: bool,
+    override_loot_table_to_display: Option<String>,
+}
+
+impl Default for VaultConfig {
+    fn default() -> Self {
+        Self {
+            raw: None,
+            loot_table: DEFAULT_LOOT_TABLE.to_owned(),
+            activation_range: DEFAULT_ACTIVATION_RANGE,
+            deactivation_range: DEFAULT_DEACTIVATION_RANGE,
+            has_key_item: true,
+            override_loot_table_to_display: None,
+        }
+    }
+}
+
+impl VaultConfig {
+    /// `VaultConfig.CODEC`, including `validate`.
+    fn from_nbt(nbt: &NbtCompound) -> Self {
+        let activation_range = nbt
+            .get_double("activation_range")
+            .unwrap_or(DEFAULT_ACTIVATION_RANGE);
+        let deactivation_range = nbt
+            .get_double("deactivation_range")
+            .unwrap_or(DEFAULT_DEACTIVATION_RANGE);
+        if activation_range > deactivation_range {
+            return Self::default();
+        }
+        Self {
+            raw: Some(nbt.clone()),
+            loot_table: nbt
+                .get_string("loot_table")
+                .unwrap_or(DEFAULT_LOOT_TABLE)
+                .to_owned(),
+            activation_range,
+            deactivation_range,
+            // `ItemStack.lenientOptionalFieldOf("key_item")` reads an absent key as empty.
+            has_key_item: nbt
+                .get_compound("key_item")
+                .and_then(ItemStack::read_item_stack)
+                .is_some(),
+            override_loot_table_to_display: nbt
+                .get_string("override_loot_table_to_display")
+                .map(str::to_owned),
+        }
+    }
+
+    /// `VaultBlockEntity.Server.canEjectReward`
+    fn can_eject_reward(&self, state: VaultState) -> bool {
+        self.has_key_item && state != VaultState::Inactive
+    }
+}
+
+/// `VaultServerData`, without the unsaved `lastInsertFailTimestamp`.
+#[derive(Default)]
+struct VaultServerData {
+    rewarded_players: IndexSet<Uuid>,
+    state_updating_resumes_at: i64,
+    items_to_eject: Vec<ItemStack>,
+    total_ejections_needed: i32,
+    is_dirty: bool,
+}
+
+impl VaultServerData {
+    /// `VaultServerData.CODEC`
+    fn from_nbt(nbt: &NbtCompound) -> Self {
+        Self {
+            rewarded_players: read_uuid_set(nbt, "rewarded_players"),
+            state_updating_resumes_at: nbt.get_long("state_updating_resumes_at").unwrap_or(0),
+            items_to_eject: nbt
+                .get_list("items_to_eject")
+                .and_then(|list| {
+                    list.iter()
+                        .map(|tag| tag.extract_compound().and_then(ItemStack::read_item_stack))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            total_ejections_needed: nbt.get_numeric_int("total_ejections_needed").unwrap_or(0),
+            is_dirty: false,
+        }
+    }
+
+    fn to_nbt(&self) -> NbtCompound {
+        let mut nbt = NbtCompound::new();
+        write_uuid_set(&mut nbt, "rewarded_players", &self.rewarded_players);
+        if self.state_updating_resumes_at != 0 {
+            nbt.put_long("state_updating_resumes_at", self.state_updating_resumes_at);
+        }
+        if !self.items_to_eject.is_empty() {
+            let items = self
+                .items_to_eject
+                .iter()
+                .filter_map(ItemStack::to_nbt)
+                .map(NbtTag::Compound)
+                .collect();
+            nbt.put_list("items_to_eject", items);
+        }
+        if self.total_ejections_needed != 0 {
+            nbt.put_int("total_ejections_needed", self.total_ejections_needed);
+        }
+        nbt
+    }
+
+    /// `VaultServerData.addToRewardedPlayers`
+    fn add_to_rewarded_players(&mut self, player_id: Uuid) {
+        self.rewarded_players.insert(player_id);
+        if self.rewarded_players.len() > MAX_REWARD_PLAYERS {
+            self.rewarded_players.shift_remove_index(0);
+        }
+        self.is_dirty = true;
+    }
+
+    /// `VaultServerData.pauseStateUpdatingUntil`
+    const fn pause_state_updating_until(&mut self, resumes_at: i64) {
+        self.state_updating_resumes_at = resumes_at;
+        self.is_dirty = true;
+    }
+
+    /// `VaultServerData.markEjectionFinished`
+    const fn mark_ejection_finished(&mut self) {
+        self.total_ejections_needed = 0;
+        self.is_dirty = true;
+    }
+
+    /// `VaultServerData.setItemsToEject`
+    fn set_items_to_eject(&mut self, items: Vec<ItemStack>) {
+        self.items_to_eject = items;
+        self.total_ejections_needed = self.items_to_eject.len() as i32;
+        self.is_dirty = true;
+    }
+
+    /// `VaultServerData.getNextItemToEject`
+    fn next_item_to_eject(&self) -> ItemStack {
+        self.items_to_eject
+            .last()
+            .unwrap_or(ItemStack::EMPTY)
+            .clone()
+    }
+
+    /// `VaultServerData.popNextItemToEject`
+    fn pop_next_item_to_eject(&mut self) -> ItemStack {
+        let Some(stack) = self.items_to_eject.pop() else {
+            return ItemStack::EMPTY.clone();
+        };
+        self.is_dirty = true;
+        stack
+    }
+
     /// `VaultServerData.ejectionProgress`
     fn ejection_progress(&self) -> f32 {
         if self.total_ejections_needed == 1 {
@@ -43,13 +221,96 @@ impl VaultEjection {
     }
 }
 
+/// `VaultSharedData`: what the client renders, sent as `shared_data`.
+struct VaultSharedData {
+    display_item: ItemStack,
+    connected_players: IndexSet<Uuid>,
+    connected_particles_range: f64,
+    is_dirty: bool,
+}
+
+impl Default for VaultSharedData {
+    fn default() -> Self {
+        Self {
+            display_item: ItemStack::EMPTY.clone(),
+            connected_players: IndexSet::new(),
+            connected_particles_range: DEFAULT_DEACTIVATION_RANGE,
+            is_dirty: false,
+        }
+    }
+}
+
+impl VaultSharedData {
+    /// `VaultSharedData.CODEC`
+    fn from_nbt(nbt: &NbtCompound) -> Self {
+        Self {
+            display_item: nbt
+                .get_compound("display_item")
+                .and_then(ItemStack::read_item_stack)
+                .unwrap_or_else(|| ItemStack::EMPTY.clone()),
+            connected_players: read_uuid_set(nbt, "connected_players"),
+            connected_particles_range: nbt
+                .get_double("connected_particles_range")
+                .unwrap_or(DEFAULT_DEACTIVATION_RANGE),
+            is_dirty: false,
+        }
+    }
+
+    fn to_nbt(&self) -> NbtCompound {
+        let mut nbt = NbtCompound::new();
+        if let Some(item) = self.display_item.to_nbt() {
+            nbt.put_compound("display_item", item);
+        }
+        write_uuid_set(&mut nbt, "connected_players", &self.connected_players);
+        if self.connected_particles_range != DEFAULT_DEACTIVATION_RANGE {
+            nbt.put_double("connected_particles_range", self.connected_particles_range);
+        }
+        nbt
+    }
+
+    const fn has_display_item(&self) -> bool {
+        !self.display_item.is_empty()
+    }
+
+    /// `VaultSharedData.setDisplayItem`
+    fn set_display_item(&mut self, stack: &ItemStack) {
+        if !self.display_item.are_equal(stack) {
+            self.display_item = stack.clone();
+            self.is_dirty = true;
+        }
+    }
+
+    /// `VaultSharedData.updateConnectedPlayersWithinRange`
+    fn update_connected_players_within_range(
+        &mut self,
+        world: &World,
+        pos: BlockPos,
+        rewarded_players: &IndexSet<Uuid>,
+        limit: f64,
+    ) {
+        let current: IndexSet<Uuid> = PLAYER_DETECTOR
+            .detect(world, pos, limit)
+            .into_iter()
+            .filter(|id| !rewarded_players.contains(id))
+            .collect();
+        // Set equality, order ignored.
+        if self.connected_players != current {
+            self.connected_players = current;
+            self.is_dirty = true;
+        }
+    }
+}
+
+#[derive(Default)]
+struct VaultData {
+    server: VaultServerData,
+    shared: VaultSharedData,
+}
+
 pub struct VaultBlockEntity {
     pub position: BlockPos,
-    pub config: Mutex<Option<NbtCompound>>,
-    pub server_data: Mutex<Option<NbtCompound>>,
-    pub shared_data: Mutex<Option<NbtCompound>>,
-    pub rewarded_players: Mutex<FxHashSet<Uuid>>,
-    ejection: Mutex<VaultEjection>,
+    config: VaultConfig,
+    data: Mutex<VaultData>,
 }
 
 impl BlockEntity for VaultBlockEntity {
@@ -61,93 +322,95 @@ impl BlockEntity for VaultBlockEntity {
         self.position
     }
 
-    fn from_nbt(nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+    /// `VaultBlockEntity.loadAdditional`
+    fn from_nbt(nbt: &NbtCompound, position: BlockPos) -> Self
     where
         Self: Sized,
     {
+        let mut server = nbt
+            .get_compound("server_data")
+            .map(VaultServerData::from_nbt)
+            .unwrap_or_default();
+        // `VaultServerData.set` does not copy `total_ejections_needed`.
+        server.total_ejections_needed = 0;
         Self {
             position,
-            config: Mutex::new(nbt.get_compound("config").cloned()),
-            server_data: Mutex::new(nbt.get_compound("server_data").cloned()),
-            shared_data: Mutex::new(nbt.get_compound("shared_data").cloned()),
-            rewarded_players: Mutex::new(FxHashSet::default()),
-            ejection: Mutex::new(VaultEjection::default()),
+            config: nbt
+                .get_compound("config")
+                .map(VaultConfig::from_nbt)
+                .unwrap_or_default(),
+            data: Mutex::new(VaultData {
+                server,
+                shared: nbt
+                    .get_compound("shared_data")
+                    .map(VaultSharedData::from_nbt)
+                    .unwrap_or_default(),
+            }),
         }
     }
 
     fn write_nbt(&self, nbt: &mut NbtCompound) {
-        if let Ok(cfg) = self.config.lock()
-            && let Some(cfg) = cfg.as_ref()
-        {
+        if let Some(cfg) = &self.config.raw {
             nbt.put_compound("config", cfg.clone());
         }
-        if let Ok(data) = self.server_data.lock()
-            && let Some(data) = data.as_ref()
-        {
-            nbt.put_compound("server_data", data.clone());
-        }
-        if let Ok(shared) = self.shared_data.lock()
-            && let Some(shared) = shared.as_ref()
-        {
-            nbt.put_compound("shared_data", shared.clone());
-        }
+        let data = self.lock_data();
+        nbt.put_compound("shared_data", data.shared.to_nbt());
+        nbt.put_compound("server_data", data.server.to_nbt());
     }
 
-    /// `VaultBlockEntity.Server.tick`, only the `UNLOCKING` and `EJECTING` states.
+    /// `VaultBlockEntity.Server.tick`
     fn tick(&self, world: &Arc<World>) {
         let (block, state_id) = world.get_block_and_state_id(&self.position);
         if block != &Block::VAULT {
             return;
         }
         let props = VaultLikeProperties::from_state_id(state_id);
+        let current_state = props.vault_state;
         let now = world.get_world_age();
-        let (next_state, ejected) = {
-            let mut ejection = self
-                .ejection
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if now < ejection.state_updating_resumes_at {
-                return;
+        let mut next_state = current_state;
+        let mut ejected = None;
+        {
+            let mut data = self.lock_data();
+            if now % DISPLAY_CYCLE_TICK_RATE == 0 && current_state == VaultState::Active {
+                self.cycle_display_item_from_loot_table(world, current_state, &mut data.shared);
             }
-            // `VaultState.tickAndGetNext`
-            match props.vault_state {
-                VaultState::Unlocking => {
-                    ejection.state_updating_resumes_at = now + EJECTION_DELAY_TICKS;
-                    (VaultState::Ejecting, None)
-                }
-                VaultState::Ejecting => {
-                    ejection.state_updating_resumes_at = now + EJECTION_DELAY_TICKS;
-                    if ejection.items_to_eject.is_empty() {
-                        // `markEjectionFinished`; no connected player tracking, so back to ACTIVE.
-                        ejection.total_ejections_needed = 0;
-                        (VaultState::Active, None)
-                    } else {
-                        let progress = ejection.ejection_progress();
-                        let stack = ejection
-                            .items_to_eject
-                            .pop()
-                            .unwrap_or_else(|| ItemStack::EMPTY.clone());
-                        (VaultState::Ejecting, Some((stack, progress)))
-                    }
-                }
-                VaultState::Inactive | VaultState::Active => return,
+            if now >= data.server.state_updating_resumes_at {
+                (next_state, ejected) =
+                    self.tick_and_get_next(world, current_state, now, &mut data);
             }
-        };
+        }
         if let Some((stack, progress)) = ejected {
             Self::eject_result_item(world, self.position, stack, progress);
         }
-        if next_state != props.vault_state {
-            Self::set_vault_state(world, self.position, block, props, next_state);
+        if next_state != current_state {
+            self.set_vault_state(world, block, props, next_state);
+        }
+
+        let (server_dirty, shared_dirty) = {
+            let mut data = self.lock_data();
+            let dirty = (data.server.is_dirty, data.shared.is_dirty);
+            data.server.is_dirty = false;
+            data.shared.is_dirty = false;
+            dirty
+        };
+        if shared_dirty {
+            // `setChanged` plus `sendBlockUpdated`: saves and sends the update packet.
+            if let Some(block_entity) = world.get_block_entity(&self.position) {
+                world.update_block_entity(&block_entity);
+            }
+        } else if server_dirty {
+            world
+                .level
+                .read_chunk_sync(&self.position.chunk_position(), |chunk| {
+                    chunk.mark_dirty(true);
+                });
         }
     }
 
+    /// `VaultBlockEntity.getUpdateTag`
     fn chunk_data_nbt(&self) -> Option<NbtCompound> {
         let mut nbt = NbtCompound::new();
-        if let Ok(shared) = self.shared_data.try_lock()
-            && let Some(ref shared) = *shared
-        {
-            nbt.put_compound("shared_data", shared.clone());
-        }
+        nbt.put_compound("shared_data", self.lock_data().shared.to_nbt());
         Some(nbt)
     }
 
@@ -163,43 +426,183 @@ impl VaultBlockEntity {
     pub fn new(position: BlockPos) -> Self {
         Self {
             position,
-            config: Mutex::new(None),
-            server_data: Mutex::new(None),
-            shared_data: Mutex::new(None),
-            rewarded_players: Mutex::new(FxHashSet::default()),
-            ejection: Mutex::new(VaultEjection::default()),
+            config: VaultConfig::default(),
+            data: Mutex::new(VaultData::default()),
         }
     }
 
-    /// `VaultBlockEntity.Server.unlock`
+    fn lock_data(&self) -> MutexGuard<'_, VaultData> {
+        self.data
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// `VaultConfig.lootTable`
+    #[must_use]
+    pub fn loot_table(&self) -> &str {
+        &self.config.loot_table
+    }
+
+    /// `VaultState.tickAndGetNext`. Returns the next state and the item to eject with its
+    /// ejection progress, so the item spawns after the lock is released.
+    fn tick_and_get_next(
+        &self,
+        world: &World,
+        state: VaultState,
+        now: i64,
+        data: &mut VaultData,
+    ) -> (VaultState, Option<(ItemStack, f32)>) {
+        match state {
+            VaultState::Inactive => (
+                self.update_state_for_connected_players(
+                    world,
+                    now,
+                    data,
+                    self.config.activation_range,
+                ),
+                None,
+            ),
+            VaultState::Active => (
+                self.update_state_for_connected_players(
+                    world,
+                    now,
+                    data,
+                    self.config.deactivation_range,
+                ),
+                None,
+            ),
+            VaultState::Unlocking => {
+                data.server
+                    .pause_state_updating_until(now + EJECTION_DELAY_TICKS);
+                (VaultState::Ejecting, None)
+            }
+            VaultState::Ejecting => {
+                if data.server.items_to_eject.is_empty() {
+                    data.server.mark_ejection_finished();
+                    (
+                        self.update_state_for_connected_players(
+                            world,
+                            now,
+                            data,
+                            self.config.deactivation_range,
+                        ),
+                        None,
+                    )
+                } else {
+                    let progress = data.server.ejection_progress();
+                    let stack = data.server.pop_next_item_to_eject();
+                    let next = data.server.next_item_to_eject();
+                    data.shared.set_display_item(&next);
+                    data.server
+                        .pause_state_updating_until(now + EJECTION_DELAY_TICKS);
+                    (VaultState::Ejecting, Some((stack, progress)))
+                }
+            }
+        }
+    }
+
+    /// `VaultState.updateStateForConnectedPlayers`
+    fn update_state_for_connected_players(
+        &self,
+        world: &World,
+        now: i64,
+        data: &mut VaultData,
+        range: f64,
+    ) -> VaultState {
+        let VaultData { server, shared } = data;
+        shared.update_connected_players_within_range(
+            world,
+            self.position,
+            &server.rewarded_players,
+            range,
+        );
+        server.pause_state_updating_until(now + UPDATE_CONNECTED_PLAYERS_TICK_RATE);
+        if shared.connected_players.is_empty() {
+            VaultState::Inactive
+        } else {
+            VaultState::Active
+        }
+    }
+
+    /// `VaultBlockEntity.Server.cycleDisplayItemFromLootTable`
+    fn cycle_display_item_from_loot_table(
+        &self,
+        world: &World,
+        state: VaultState,
+        shared: &mut VaultSharedData,
+    ) {
+        if !self.config.can_eject_reward(state) {
+            shared.set_display_item(ItemStack::EMPTY);
+            return;
+        }
+        let loot_table = self
+            .config
+            .override_loot_table_to_display
+            .as_deref()
+            .unwrap_or(&self.config.loot_table);
+        let display_item = self.random_display_item_from_loot_table(world, loot_table);
+        shared.set_display_item(&display_item);
+    }
+
+    /// `VaultBlockEntity.Server.getRandomDisplayItemFromLootTable`
+    fn random_display_item_from_loot_table(&self, world: &World, loot_table: &str) -> ItemStack {
+        let Some(handle) = world.get_loot_table(loot_table) else {
+            return ItemStack::EMPTY.clone();
+        };
+        let params = LootContextParameters {
+            world: Some(world),
+            position: Some(self.position.to_centered_f64()),
+            ..Default::default()
+        };
+        let mut rng = rand::rng();
+        let mut results = generate_loot_from_handle(&handle, rng.random(), &params);
+        if results.is_empty() {
+            return ItemStack::EMPTY.clone();
+        }
+        let index = rng.random_range(0..results.len());
+        results.swap_remove(index)
+    }
+
+    /// The tail of `VaultBlockEntity.Server.tryInsertKey` after the key is consumed: `unlock`,
+    /// `addToRewardedPlayers`, then `updateConnectedPlayersWithinRange`.
     pub fn unlock(
         &self,
         world: &Arc<World>,
         block: &Block,
         props: VaultLikeProperties,
         items_to_eject: Vec<ItemStack>,
+        player_id: Uuid,
     ) {
         {
-            let mut ejection = self
-                .ejection
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            ejection.total_ejections_needed = items_to_eject.len() as i32;
-            ejection.items_to_eject = items_to_eject;
-            ejection.state_updating_resumes_at = world.get_world_age() + UNLOCKING_DELAY_TICKS;
+            let mut data = self.lock_data();
+            data.server.set_items_to_eject(items_to_eject);
+            let next = data.server.next_item_to_eject();
+            data.shared.set_display_item(&next);
+            data.server
+                .pause_state_updating_until(world.get_world_age() + UNLOCKING_DELAY_TICKS);
         };
-        Self::set_vault_state(world, self.position, block, props, VaultState::Unlocking);
+        self.set_vault_state(world, block, props, VaultState::Unlocking);
+        let mut data = self.lock_data();
+        let VaultData { server, shared } = &mut *data;
+        server.add_to_rewarded_players(player_id);
+        shared.update_connected_players_within_range(
+            world,
+            self.position,
+            &server.rewarded_players,
+            self.config.deactivation_range,
+        );
     }
 
     /// `VaultBlockEntity.Server.setVaultState`, then `VaultState.onTransition`
     /// (`onExit` of the old state, `onEnter` of the new one).
     fn set_vault_state(
+        &self,
         world: &Arc<World>,
-        pos: BlockPos,
         block: &Block,
         mut props: VaultLikeProperties,
         new_state: VaultState,
     ) {
+        let pos = self.position;
         let old_state = props.vault_state;
         props.vault_state = new_state;
         world.set_block_state(&pos, props.to_state_id(block), BlockFlags::NOTIFY_ALL);
@@ -210,9 +613,16 @@ impl VaultBlockEntity {
         let ominous = i32::from(props.ominous);
         match new_state {
             VaultState::Inactive => {
+                self.lock_data().shared.set_display_item(ItemStack::EMPTY);
                 world.sync_world_event(WorldEvent::AnimationVaultDeactivate, pos, ominous);
             }
             VaultState::Active => {
+                {
+                    let mut data = self.lock_data();
+                    if !data.shared.has_display_item() {
+                        self.cycle_display_item_from_loot_table(world, new_state, &mut data.shared);
+                    }
+                }
                 world.sync_world_event(WorldEvent::AnimationVaultActivate, pos, ominous);
             }
             VaultState::Unlocking => {
@@ -255,17 +665,79 @@ impl VaultBlockEntity {
         );
     }
 
+    /// `VaultServerData.hasRewardedPlayer`
     pub fn has_rewarded(&self, player_id: &Uuid) -> bool {
-        self.rewarded_players
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(player_id)
+        self.lock_data().server.rewarded_players.contains(player_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pumpkin_data::item::Item;
+
+    /// UUID `00000001-0000-0002-0000-000300000004`, stored by vanilla as `[I; 1, 2, 3, 4]`.
+    fn uuid_tag() -> NbtTag {
+        NbtTag::IntArray(vec![1, 2, 3, 4])
     }
 
-    pub fn mark_rewarded(&self, player_id: Uuid) {
-        self.rewarded_players
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(player_id);
+    fn item_tag(item: &'static Item, count: u8) -> NbtTag {
+        NbtTag::Compound(ItemStack::new(count, item).to_nbt().unwrap_or_default())
+    }
+
+    #[test]
+    fn server_data_nbt_round_trip() {
+        let mut nbt = NbtCompound::new();
+        nbt.put_list("rewarded_players", vec![uuid_tag()]);
+        nbt.put_long("state_updating_resumes_at", 1234);
+        nbt.put_list(
+            "items_to_eject",
+            vec![item_tag(&Item::DIAMOND, 2), item_tag(&Item::EMERALD, 1)],
+        );
+        nbt.put_int("total_ejections_needed", 3);
+
+        let data = VaultServerData::from_nbt(&nbt);
+        assert_eq!(
+            data.rewarded_players.first(),
+            Some(&Uuid::from_u128(0x0000_0001_0000_0002_0000_0003_0000_0004))
+        );
+        assert_eq!(data.state_updating_resumes_at, 1234);
+        assert_eq!(data.items_to_eject.len(), 2);
+        assert_eq!(data.next_item_to_eject().item.id, Item::EMERALD.id);
+        assert_eq!(data.total_ejections_needed, 3);
+        assert_eq!(data.to_nbt(), nbt);
+
+        // Defaults are left out, like `lenientOptionalFieldOf` with a default.
+        assert_eq!(VaultServerData::default().to_nbt(), NbtCompound::new());
+    }
+
+    #[test]
+    fn shared_data_nbt_round_trip() {
+        let mut nbt = NbtCompound::new();
+        nbt.put("display_item", item_tag(&Item::DIAMOND, 1));
+        nbt.put_list("connected_players", vec![uuid_tag()]);
+        nbt.put_double("connected_particles_range", 6.0);
+
+        let data = VaultSharedData::from_nbt(&nbt);
+        assert_eq!(data.display_item.item.id, Item::DIAMOND.id);
+        assert_eq!(data.connected_players.len(), 1);
+        assert_eq!(data.connected_particles_range, 6.0);
+        assert_eq!(data.to_nbt(), nbt);
+
+        assert_eq!(VaultSharedData::default().to_nbt(), NbtCompound::new());
+    }
+
+    #[test]
+    fn total_ejections_needed_is_not_loaded_into_the_block_entity() {
+        let mut server = NbtCompound::new();
+        server.put_list("items_to_eject", vec![item_tag(&Item::DIAMOND, 1)]);
+        server.put_int("total_ejections_needed", 3);
+        let mut nbt = NbtCompound::new();
+        nbt.put_compound("server_data", server);
+
+        let vault = VaultBlockEntity::from_nbt(&nbt, BlockPos::new(0, 0, 0));
+        let data = vault.lock_data();
+        assert_eq!(data.server.items_to_eject.len(), 1);
+        assert_eq!(data.server.total_ejections_needed, 0);
     }
 }

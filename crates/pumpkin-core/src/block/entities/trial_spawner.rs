@@ -962,9 +962,9 @@ impl TrialSpawner {
         }
 
         let range = self.config.required_player_range;
-        let visible_players = self
-            .player_detector
-            .detect_players(world, spawner_pos, f64::from(range), true);
+        let visible_players =
+            self.player_detector
+                .detect_players(world, spawner_pos, f64::from(range), true);
         let mut became_ominous = false;
 
         if !self.is_ominous {
@@ -1015,7 +1015,8 @@ impl TrialSpawner {
         let detected = if self.data.registered_players.is_empty() {
             visible_players
         } else {
-            self.player_detector.detect(world, spawner_pos, f64::from(range))
+            self.player_detector
+                .detect(world, spawner_pos, f64::from(range))
         };
         let previous_count = self.data.registered_players.len();
         for uuid in detected {

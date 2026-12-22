@@ -77,21 +77,9 @@ impl BlockBehaviour for VaultBlock {
         }
 
         // `VaultBlockEntity.Server.tryInsertKey`
-        let custom_loot_table = vault_entity
-            .config
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            .and_then(|cfg| cfg.get_string("loot_table").map(str::to_owned));
-        let default_loot_table = if props.ominous {
-            "minecraft:chests/trial_chambers/reward_ominous"
-        } else {
-            "minecraft:chests/trial_chambers/reward"
-        };
-        let loot_table_key = custom_loot_table.as_deref().unwrap_or(default_loot_table);
         let loot_stacks = args
             .world
-            .get_loot_table(loot_table_key)
+            .get_loot_table(vault_entity.loot_table())
             .map(|handle| {
                 let params = LootContextParameters {
                     world: Some(args.world),
@@ -108,8 +96,7 @@ impl BlockBehaviour for VaultBlock {
 
         args.item_stack
             .decrement_unless_creative(args.player.gamemode.load(), 1);
-        vault_entity.unlock(args.world, args.block, props, loot_stacks);
-        vault_entity.mark_rewarded(player_uuid);
+        vault_entity.unlock(args.world, args.block, props, loot_stacks, player_uuid);
 
         BlockActionResult::SuccessServer
     }
