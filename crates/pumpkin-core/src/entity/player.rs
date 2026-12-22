@@ -2730,7 +2730,7 @@ impl Player {
                     yaw: respawn_point.yaw,
                     pitch: 0.0,
                     dimension: respawn_point.dimension.clone(),
-                    depleted_anchor: None,
+                    depleted_anchor: consume.then_some(*pos),
                 });
             }
             return None;
@@ -10567,6 +10567,10 @@ impl MessageCache {
 impl InventoryPlayer for Player {
     fn as_any(&self) -> &dyn std::any::Any {
         self
+    }
+
+    fn play_sound_for_others(&self, sound: Sound, volume: f32, pitch: f32) {
+        self.play_entity_sound(sound, volume, pitch);
     }
 
     fn drop_item(&self, item: ItemStack, _retain_ownership: bool) {

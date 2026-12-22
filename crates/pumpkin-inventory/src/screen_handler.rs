@@ -145,6 +145,10 @@ pub trait InventoryPlayer: Send + Sync {
     /// Gets the player's inventory.
     fn get_inventory(&self) -> Arc<PlayerInventory>;
 
+    /// `Player.playSound`: a sound at the player for everyone else.
+    fn play_sound_for_others(&self, _sound: pumpkin_data::sound::Sound, _volume: f32, _pitch: f32) {
+    }
+
     /// Checks if the player has infinite materials (creative mode).
     fn has_infinite_materials(&self) -> bool;
 
@@ -1111,6 +1115,7 @@ pub trait ScreenHandler: Send + Sync {
                     .is_some()
                 {
                     if click_type == MouseClick::Left && !slot_stack.is_empty() {
+                        let mut inserted = false;
                         if can_grab
                             && slot.can_take_items(player)
                             && pumpkin_data::data_component_impl::BundleContentsImpl::can_item_be_in_bundle(&slot_stack)
@@ -1124,10 +1129,11 @@ pub trait ScreenHandler: Send + Sync {
                                 if !taken.is_empty()
                                     && let Some(bundle) = cursor_stack.get_data_component_mut::<pumpkin_data::data_component_impl::BundleContentsImpl>()
                                 {
-                                    bundle.try_insert(&mut taken);
+                                    inserted = bundle.try_insert(&mut taken);
                                 }
                             }
                         }
+                        play_bundle_insert_sound(player, inserted);
                         slot.mark_dirty();
                         return;
                     } else if click_type == MouseClick::Right && slot_stack.is_empty() {
@@ -1140,7 +1146,9 @@ pub trait ScreenHandler: Send + Sync {
                             } else {
                                 extracted
                             };
-                            if !remainder.is_empty() {
+                            if remainder.is_empty() {
+                                play_bundle_remove_sound(player);
+                            } else {
                                 bundle.try_insert(&mut remainder);
                             }
                         }
@@ -1172,6 +1180,7 @@ pub trait ScreenHandler: Send + Sync {
                             }
                         }
                     } else if click_type == MouseClick::Left && !cursor_stack.is_empty() {
+                        let mut inserted = false;
                         if can_put
                             && slot.allow_modification(player)
                             && slot.can_insert(&cursor_stack)
@@ -1180,12 +1189,14 @@ pub trait ScreenHandler: Send + Sync {
                             if let Some(bundle) = inner_slot_stack.get_data_component_mut::<pumpkin_data::data_component_impl::BundleContentsImpl>()
                                 && bundle.try_insert(&mut cursor_stack)
                             {
+                                inserted = true;
                                 if cursor_stack.item_count == 0 {
                                     *cursor_stack = ItemStack::EMPTY.clone();
                                 }
                                 slot.set_stack(inner_slot_stack);
                             }
                         }
+                        play_bundle_insert_sound(player, inserted);
                         slot.mark_dirty();
                         return;
                     } else if click_type == MouseClick::Right && cursor_stack.is_empty() {
@@ -1194,6 +1205,7 @@ pub trait ScreenHandler: Send + Sync {
                             if let Some(bundle) = inner_slot_stack.get_data_component_mut::<pumpkin_data::data_component_impl::BundleContentsImpl>()
                                 && let Some(extracted) = bundle.try_extract()
                             {
+                                play_bundle_remove_sound(player);
                                 *cursor_stack = extracted;
                                 slot.set_stack(inner_slot_stack);
                             }
@@ -1522,4 +1534,20 @@ impl ScreenHandlerBehaviour {
         self.revision.fetch_add(1, Ordering::Relaxed);
         self.revision.fetch_and(32767, Ordering::Relaxed) & 32767
     }
+}
+
+/// `BundleItem.playInsertSound` / `playInsertFailSound`.
+fn play_bundle_insert_sound(player: &dyn InventoryPlayer, inserted: bool) {
+    if inserted {
+        let pitch = 0.8 + rand::random::<f32>() * 0.4;
+        player.play_sound_for_others(pumpkin_data::sound::Sound::ItemBundleInsert, 0.8, pitch);
+    } else {
+        player.play_sound_for_others(pumpkin_data::sound::Sound::ItemBundleInsertFail, 1.0, 1.0);
+    }
+}
+
+/// `BundleItem.playRemoveOneSound`.
+fn play_bundle_remove_sound(player: &dyn InventoryPlayer) {
+    let pitch = 0.8 + rand::random::<f32>() * 0.4;
+    player.play_sound_for_others(pumpkin_data::sound::Sound::ItemBundleRemoveOne, 0.8, pitch);
 }

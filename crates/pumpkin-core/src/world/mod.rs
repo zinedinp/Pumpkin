@@ -5591,9 +5591,11 @@ impl World {
         };
 
         // Get respawn position and dimension
+        let mut depleted_anchor = None;
         let (position, yaw, pitch, respawn_dimension) = if let Some(respawn) =
             player.calculate_respawn_point(true).await
         {
+            depleted_anchor = respawn.depleted_anchor;
             (
                 respawn.position,
                 respawn.yaw,
@@ -5811,6 +5813,23 @@ impl World {
                 },
             )
             .await;
+
+        // `PlayerList.respawn`: only the respawning player hears the anchor deplete.
+        if let Some(anchor) = depleted_anchor
+            && target_world.get_block(&anchor) == &Block::RESPAWN_ANCHOR
+        {
+            let seed = rand::rng().random::<i64>();
+            player
+                .send_client_packet(&CSoundEffect::new(
+                    IdOr::Id(Sound::BlockRespawnAnchorDeplete as u16),
+                    SoundCategory::Blocks,
+                    &anchor.0.to_f64(),
+                    1.0,
+                    1.0,
+                    seed,
+                ))
+                .await;
+        }
 
         // Vanilla `restartClientLoadTimerAfterRespawn`: invulnerable and still until loaded
         player.set_client_loaded(false);

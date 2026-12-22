@@ -4015,21 +4015,21 @@ impl LivingEntity {
                     .entity_equipment
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if let Some(stack) = equipment_guard.equipment.get_mut(&slot) {
-                    if stack.damage_item(durability_damage) == DamageResult::Broken {
-                        // The client plays the break sound on this event.
-                        world.send_entity_status(
-                            &self.entity,
-                            crate::entity::equipment_break_status(&slot),
-                            ActorEventID::None,
-                        );
-                        *stack = ItemStack::EMPTY.clone();
-                        let broken_stack = stack.clone();
-                        drop(equipment_guard);
+                if let Some(stack) = equipment_guard.equipment.get_mut(&slot)
+                    && stack.damage_item(durability_damage) == DamageResult::Broken
+                {
+                    // The client plays the break sound on this event.
+                    world.send_entity_status(
+                        &self.entity,
+                        crate::entity::equipment_break_status(&slot),
+                        ActorEventID::None,
+                    );
+                    *stack = ItemStack::EMPTY.clone();
+                    let broken_stack = stack.clone();
+                    drop(equipment_guard);
 
-                        self.send_equipment_changes(&[(slot, broken_stack)]);
-                        self.clear_active_hand();
-                    }
+                    self.send_equipment_changes(&[(slot, broken_stack)]);
+                    self.clear_active_hand();
                 }
             }
 
@@ -5714,22 +5714,12 @@ impl LivingEntity {
         let world = self.entity.world.load();
         let pos = self.entity.pos.load();
         let category = caller.sound_source();
-        match caller.get_mob().and_then(|mob| mob.mob_consume_sound(item)) {
-            Some(sound) => world.play_sound_fine(sound, category, &pos, volume, pitch),
-            None => {
-                // `Player.playSound`: the eater's client plays its own chewing.
-                let except = caller.get_player().map(|player| player.gameprofile.id);
-                if let Some(sound_event) = &consumable.sound_event {
-                    world.play_sound_event_except(
-                        except,
-                        sound_event,
-                        category,
-                        &pos,
-                        volume,
-                        pitch,
-                    );
-                }
-            }
+        if let Some(sound) = caller.get_mob().and_then(|mob| mob.mob_consume_sound(item)) {
+            world.play_sound_fine(sound, category, &pos, volume, pitch);
+        } else if let Some(sound_event) = &consumable.sound_event {
+            // `Player.playSound`: the eater's client plays its own chewing.
+            let except = caller.get_player().map(|player| player.gameprofile.id);
+            world.play_sound_event_except(except, sound_event, category, &pos, volume, pitch);
         }
     }
 
@@ -6267,7 +6257,7 @@ pub fn source_weapon_item(source: Option<&dyn EntityBase>) -> Option<ItemStack> 
 }
 
 /// `Player.getHurtSound`: `DamageEffects.sound()` of the damage type.
-fn player_hurt_sound(damage_type: DamageType) -> Sound {
+const fn player_hurt_sound(damage_type: DamageType) -> Sound {
     match damage_type.effects {
         None | Some(DamageEffects::Hurt) => Sound::EntityPlayerHurt,
         Some(DamageEffects::Thorns) => Sound::EnchantThornsHit,
