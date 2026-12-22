@@ -117,14 +117,17 @@ impl BlockEntity for VaultBlockEntity {
                 }
                 VaultState::Ejecting => {
                     ejection.state_updating_resumes_at = now + EJECTION_DELAY_TICKS;
-                    let progress = ejection.ejection_progress();
-                    match ejection.items_to_eject.pop() {
-                        Some(stack) => (VaultState::Ejecting, Some((stack, progress))),
-                        None => {
-                            // `markEjectionFinished`; no connected player tracking, so back to ACTIVE.
-                            ejection.total_ejections_needed = 0;
-                            (VaultState::Active, None)
-                        }
+                    if ejection.items_to_eject.is_empty() {
+                        // `markEjectionFinished`; no connected player tracking, so back to ACTIVE.
+                        ejection.total_ejections_needed = 0;
+                        (VaultState::Active, None)
+                    } else {
+                        let progress = ejection.ejection_progress();
+                        let stack = ejection
+                            .items_to_eject
+                            .pop()
+                            .unwrap_or_else(|| ItemStack::EMPTY.clone());
+                        (VaultState::Ejecting, Some((stack, progress)))
                     }
                 }
                 VaultState::Inactive | VaultState::Active => return,
