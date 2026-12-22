@@ -762,6 +762,8 @@ pub struct Player {
     pub mining: AtomicBool,
     pub start_mining_time: AtomicI32,
     pub tick_counter: AtomicI32,
+    /// Vanilla `Player.lastLevelUpTime`: the `tick_counter` of the last level-up chime.
+    pub last_level_up_time: AtomicI32,
     pub mining_pos: Mutex<BlockPos>,
     /// Face of the block being mined (vanilla `Direction` ordinal), for the mining world events.
     pub mining_face: AtomicU8,
@@ -1117,6 +1119,7 @@ impl Player {
             raid_omen_position: AtomicCell::new(None),
             entered_lava_pos: AtomicCell::new(None),
             tick_counter: AtomicI32::new(0),
+            last_level_up_time: AtomicI32::new(0),
             start_mining_time: AtomicI32::new(0),
             last_input: AtomicI8::new(0),
             carried_item: Mutex::new(None),
@@ -8157,6 +8160,29 @@ impl Player {
         } else {
             self.set_experience_level(new_level, true);
         }
+        if added_levels > 0 {
+            self.level_up_chime(new_level.max(0));
+        }
+    }
+
+    /// Vanilla `Player.giveExperienceLevels`' chime: a gain onto a multiple of
+    /// five plays `PLAYER_LEVELUP` to everyone near, at most every 100 ticks,
+    /// louder up to level 30.
+    fn level_up_chime(&self, level: i32) {
+        let now = self.tick_counter.load(Ordering::Relaxed);
+        let last = self.last_level_up_time.load(Ordering::Relaxed);
+        if level % 5 != 0 || (last as f32) >= now as f32 - 100.0 {
+            return;
+        }
+        let volume = if level > 30 { 1.0 } else { level as f32 / 30.0 };
+        self.world().play_sound_fine(
+            Sound::EntityPlayerLevelup,
+            SoundCategory::Players,
+            &self.living_entity.entity.pos.load(),
+            volume * 0.75,
+            1.0,
+        );
+        self.last_level_up_time.store(now, Ordering::Relaxed);
     }
 
     /// Set the player's experience points directly. Returns `true` if successful.
@@ -8197,6 +8223,10 @@ impl Player {
 
         // A pending advancement can finish after this player has left the world.
         self.set_experience_for(new_level, progress, new_points, || Some(self.clone()));
+        // Vanilla `giveExperiencePoints` gives each level crossed one by one.
+        for level in current_level.saturating_add(1)..=new_level {
+            self.level_up_chime(level);
+        }
     }
 
     pub fn apply_mending_from_xp(&self, mut xp: i32) -> i32 {
