@@ -5442,6 +5442,18 @@ impl EntityBase for LivingEntity {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone();
             if let Some(item) = item_in_use.as_ref() {
+                // `ServerPlayer.completeUsingItem`: the user's client finishes its own copy.
+                if let Some(player) = caller.get_player()
+                    && let crate::net::ClientPlatform::Java(java) = player.client.as_ref()
+                    && let Ok(data) = java.serialize_packet(
+                        &pumpkin_protocol::java::client::play::CEntityStatus::new(
+                            self.entity.entity_id,
+                            pumpkin_data::entity::EntityStatus::UseItemComplete as i8,
+                        ),
+                    )
+                {
+                    java.try_enqueue_packet(data);
+                }
                 // Consume item
                 self.consume_food_and_effects(caller, item);
 
