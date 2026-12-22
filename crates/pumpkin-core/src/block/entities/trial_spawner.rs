@@ -52,12 +52,14 @@ impl TrialSpawnerFlameParticle {
 pub enum PlayerDetector {
     #[default]
     NoCreativePlayers,
+    /// `PlayerDetector.INCLUDING_CREATIVE_PLAYERS`, the vault's detector.
+    IncludingCreativePlayers,
     Sheep,
 }
 
 impl PlayerDetector {
     #[must_use]
-    pub fn detect(&self, world: &World, spawner_pos: BlockPos, range: i32) -> Vec<Uuid> {
+    pub fn detect(&self, world: &World, spawner_pos: BlockPos, range: f64) -> Vec<Uuid> {
         self.detect_players(world, spawner_pos, range, false)
     }
 
@@ -65,11 +67,11 @@ impl PlayerDetector {
         self,
         world: &World,
         spawner_pos: BlockPos,
-        range: i32,
+        range: f64,
         require_line_of_sight: bool,
     ) -> Vec<Uuid> {
         let center = spawner_pos.to_centered_f64();
-        let max_dist_sq = f64::from(range).powi(2);
+        let max_dist_sq = range.powi(2);
         let can_see_spawner = |eye_pos| {
             !require_line_of_sight || TrialSpawner::in_line_of_sight(world, center, eye_pos)
         };
@@ -91,6 +93,21 @@ impl PlayerDetector {
                             return None;
                         }
                         let pos = ent.block_pos.load().to_f64();
+                        (pos.squared_distance_to_vec(&spawner_pos.to_f64()) < max_dist_sq
+                            && can_see_spawner(player.eye_position()))
+                        .then_some(player.gameprofile.id)
+                    })
+                    .collect()
+            }
+            Self::IncludingCreativePlayers => {
+                let players = world.players.load();
+                players
+                    .iter()
+                    .filter_map(|player| {
+                        if player.gamemode.load() == pumpkin_util::GameMode::Spectator {
+                            return None;
+                        }
+                        let pos = player.get_entity().block_pos.load().to_f64();
                         (pos.squared_distance_to_vec(&spawner_pos.to_f64()) < max_dist_sq
                             && can_see_spawner(player.eye_position()))
                         .then_some(player.gameprofile.id)
@@ -722,7 +739,7 @@ impl TrialSpawnerStateData {
         range: i32,
         detector: &PlayerDetector,
     ) -> bool {
-        let detected = detector.detect(world, spawner_pos, range);
+        let detected = detector.detect(world, spawner_pos, f64::from(range));
         let mut newly_detected = false;
         for uuid in detected {
             if self.registered_players.insert(uuid) {
@@ -947,7 +964,7 @@ impl TrialSpawner {
         let range = self.config.required_player_range;
         let visible_players = self
             .player_detector
-            .detect_players(world, spawner_pos, range, true);
+            .detect_players(world, spawner_pos, f64::from(range), true);
         let mut became_ominous = false;
 
         if !self.is_ominous {
@@ -998,7 +1015,7 @@ impl TrialSpawner {
         let detected = if self.data.registered_players.is_empty() {
             visible_players
         } else {
-            self.player_detector.detect(world, spawner_pos, range)
+            self.player_detector.detect(world, spawner_pos, f64::from(range))
         };
         let previous_count = self.data.registered_players.len();
         for uuid in detected {
