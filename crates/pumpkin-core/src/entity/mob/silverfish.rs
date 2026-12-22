@@ -94,6 +94,10 @@ impl Mob for SilverfishEntity {
         self.play_entity_sound(Sound::EntitySilverfishStep, 0.15, 1.0);
     }
 
+    fn get_ambient_sound(&self) -> Option<pumpkin_data::sound::Sound> {
+        self.get_entity().entity_type.ambient_sound
+    }
+
     fn get_mob_entity(&self) -> &MobEntity {
         &self.entity
     }

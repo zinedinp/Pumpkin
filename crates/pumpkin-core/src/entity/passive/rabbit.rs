@@ -556,6 +556,10 @@ impl Mob for RabbitEntity {
         );
     }
 
+    fn get_ambient_sound(&self) -> Option<pumpkin_data::sound::Sound> {
+        self.get_entity().entity_type.ambient_sound
+    }
+
     fn get_mob_entity(&self) -> &MobEntity {
         &self.mob_entity
     }

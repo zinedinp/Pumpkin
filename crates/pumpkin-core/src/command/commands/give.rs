@@ -1,7 +1,9 @@
+use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_util::PermissionLvl;
 use pumpkin_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use pumpkin_util::text::TextComponent;
 use pumpkin_util::text::hover::HoverEvent;
+use rand::RngExt;
 
 use crate::command::argument_builder::{ArgumentBuilder, argument, command};
 use crate::command::argument_types::core::integer::IntegerArgumentType;
@@ -40,7 +42,19 @@ impl CommandExecutor for GiveExecutor {
                 let mut stack = parsed_stack.clone();
                 stack.item_count = take as u8;
                 target.inventory().insert_stack_anywhere(&mut stack);
-                if !stack.is_empty() {
+                if stack.is_empty() {
+                    // `GiveCommand.giveItem`
+                    let mut rng = rand::rng();
+                    let pitch =
+                        ((rng.random::<f32>() - rng.random::<f32>()).mul_add(0.7, 1.0)) * 2.0;
+                    target.world().play_sound_fine(
+                        Sound::EntityItemPickup,
+                        SoundCategory::Players,
+                        &target.position(),
+                        0.2,
+                        pitch,
+                    );
+                } else {
                     target.drop_item(stack);
                 }
                 remaining -= take;

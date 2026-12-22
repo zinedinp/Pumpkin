@@ -895,6 +895,18 @@ impl BlockRegistry {
             return Ok(None);
         }
 
+        // `BlockItem.place`: everyone but the placer, whose client played it.
+        let sound_type = BlockState::from_id(new_state).get_sound_type();
+        if let Some(place_sound) = sound_type.place_sound {
+            world.play_sound_raw_expect(
+                player,
+                place_sound as u16,
+                pumpkin_data::sound::SoundCategory::Blocks,
+                &final_block_pos.to_centered_f64(),
+                f32::midpoint(sound_type.volume, 1.0),
+                sound_type.pitch * 0.8,
+            );
+        }
         world.play_bedrock_level_sound(
             "place",
             &final_block_pos.to_centered_f64(),

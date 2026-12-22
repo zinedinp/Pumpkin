@@ -2455,12 +2455,6 @@ impl Player {
     fn damage_inventory_slot(&self, slot: &EquipmentSlot, slot_index: usize, amount: i32) -> bool {
         let mut stack = self.inventory.get_slot(slot_index);
         let original_item = stack.item;
-        let break_sound = stack
-            .get_data_component::<pumpkin_data::data_component_impl::BreakSoundImpl>()
-            .and_then(|bs| match bs.sound {
-                pumpkin_data::data_component_impl::IdOr::Id(s) => Some(s),
-                pumpkin_data::data_component_impl::IdOr::Value(_) => None,
-            });
         let result = self.damage_item_stack(&mut stack, amount);
         let updated = (result != DamageResult::Untouched).then_some((result, stack.clone()));
 
@@ -2472,13 +2466,7 @@ impl Player {
                     original_item.id as i32,
                     1,
                 );
-                if let Some(sound) = break_sound {
-                    self.world().play_sound(
-                        sound,
-                        pumpkin_data::sound::SoundCategory::Players,
-                        &self.living_entity.entity.pos.load(),
-                    );
-                }
+                // `LivingEntity.breakItem`: the client plays the break sound on this event.
                 self.world().send_entity_status(
                     &self.living_entity.entity,
                     super::equipment_break_status(slot),

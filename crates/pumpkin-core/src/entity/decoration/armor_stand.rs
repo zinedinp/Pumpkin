@@ -437,12 +437,8 @@ impl EntityBase for ArmorStandEntity {
             .query_gametime();
 
         if time - self.last_hit_time.load(Ordering::Relaxed) > 5 && !always_kills {
+            // The client plays the hit sound on this event.
             world.send_entity_status(entity, EntityStatus::ArmorstandWobble, ActorEventID::None);
-            world.play_sound(
-                Sound::EntityArmorStandHit,
-                SoundCategory::Neutral,
-                &entity.block_pos.load().to_f64(),
-            );
             world.emit_game_event_with_context(
                 pumpkin_data::game_event::GameEvent::EntityDamage.name(),
                 entity.pos.load(),

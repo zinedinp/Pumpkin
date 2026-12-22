@@ -10,7 +10,7 @@ use crate::entity::EntityBase;
 use crate::entity::player::Player;
 use crate::world::World;
 use pumpkin_data::block_properties::HorizontalFacing;
-use pumpkin_data::sound::{Sound, SoundCategory};
+use pumpkin_data::sound::Sound;
 use pumpkin_data::tag;
 use pumpkin_data::tag::Taggable;
 use pumpkin_data::{Block, BlockState, BlockStateId};
@@ -60,10 +60,9 @@ pub fn toggle_fence_gate(
         fence_gate_props.open = true;
     }
 
-    world.play_block_sound_expect(
+    world.play_block_toggle_sound_expect(
         player,
         get_sound(block, fence_gate_props.open),
-        SoundCategory::Blocks,
         *block_pos,
     );
 
@@ -204,11 +203,8 @@ impl BlockBehaviour for FenceGateBlock {
             }
 
             if open_changed {
-                args.world.play_block_sound(
-                    get_sound(args.block, powered),
-                    SoundCategory::Blocks,
-                    *args.position,
-                );
+                args.world
+                    .play_block_toggle_sound(get_sound(args.block, powered), *args.position);
                 let game_event = if powered {
                     pumpkin_data::game_event::GameEvent::BlockOpen
                 } else {

@@ -11,7 +11,7 @@ use pumpkin_data::BlockDirection;
 use pumpkin_data::block_properties::Half;
 use pumpkin_data::block_properties::HorizontalFacing;
 use pumpkin_data::fluid::Fluid;
-use pumpkin_data::sound::{Sound, SoundCategory};
+use pumpkin_data::sound::Sound;
 use pumpkin_data::tag::Taggable;
 use pumpkin_data::{Block, BlockState, BlockStateId, tag};
 use pumpkin_macros::pumpkin_block_from_tag;
@@ -55,7 +55,7 @@ fn toggle_trapdoor(player: Option<&Player>, world: &Arc<World>, block_pos: &Bloc
 
     let sound = get_sound(block, trapdoor_props.open);
     if let Some(player) = player {
-        world.play_block_sound_expect(player, sound, SoundCategory::Blocks, *block_pos);
+        world.play_block_toggle_sound_expect(player, sound, *block_pos);
     } else {
         world.play_block_toggle_sound(sound, *block_pos);
     }
@@ -72,8 +72,27 @@ fn can_open_trapdoor(block: &Block) -> bool {
     block != &Block::IRON_TRAPDOOR
 }
 
+/// `BlockSetType.trapdoorOpen` / `trapdoorClose`.
 fn get_sound(block: &Block, open: bool) -> Sound {
-    if open {
+    if block == &Block::CHERRY_TRAPDOOR {
+        if open {
+            Sound::BlockCherryWoodTrapdoorOpen
+        } else {
+            Sound::BlockCherryWoodTrapdoorClose
+        }
+    } else if block == &Block::BAMBOO_TRAPDOOR {
+        if open {
+            Sound::BlockBambooWoodTrapdoorOpen
+        } else {
+            Sound::BlockBambooWoodTrapdoorClose
+        }
+    } else if block == &Block::CRIMSON_TRAPDOOR || block == &Block::WARPED_TRAPDOOR {
+        if open {
+            Sound::BlockNetherWoodTrapdoorOpen
+        } else {
+            Sound::BlockNetherWoodTrapdoorClose
+        }
+    } else if open {
         if block.has_tag(&tag::Block::MINECRAFT_WOODEN_TRAPDOORS) {
             Sound::BlockWoodenTrapdoorOpen
         } else if block == &Block::IRON_TRAPDOOR {
@@ -222,11 +241,8 @@ impl BlockBehaviour for TrapDoorBlock {
             }
 
             if open_changed {
-                args.world.play_block_sound(
-                    get_sound(args.block, powered),
-                    SoundCategory::Blocks,
-                    *args.position,
-                );
+                args.world
+                    .play_block_toggle_sound(get_sound(args.block, powered), *args.position);
                 let game_event = if powered {
                     pumpkin_data::game_event::GameEvent::BlockOpen
                 } else {

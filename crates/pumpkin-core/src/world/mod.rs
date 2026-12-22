@@ -2319,7 +2319,31 @@ impl World {
             pitch,
             seed,
         );
-        self.broadcast_packet_all(&packet);
+        self.broadcast_sound(&packet, position, sound_range(sound, volume), None);
+    }
+
+    /// `Level.playSound(except, …)` for a sound event: everyone in range but `except`.
+    pub fn play_sound_event_except(
+        &self,
+        except: Option<uuid::Uuid>,
+        sound: &pumpkin_data::data_component_impl::IdOr<
+            pumpkin_data::data_component_impl::SoundEvent,
+        >,
+        category: SoundCategory,
+        position: &Vector3<f64>,
+        volume: f32,
+        pitch: f32,
+    ) {
+        let seed = rng().random::<i64>();
+        let packet = CSoundEffect::new(
+            data_to_proto_sound(sound),
+            category,
+            position,
+            volume,
+            pitch,
+            seed,
+        );
+        self.broadcast_sound(&packet, position, sound_range(sound, volume), except);
     }
 
     pub fn play_sound_event_expect(
@@ -2340,7 +2364,12 @@ impl World {
             1.0,
             seed,
         );
-        self.broadcast_packet_except(&[player.gameprofile.id], &packet);
+        self.broadcast_sound(
+            &packet,
+            position,
+            sound_range(sound, 1.0),
+            Some(player.gameprofile.id),
+        );
     }
 
     pub fn play_sound_fine(
@@ -2375,7 +2404,7 @@ impl World {
             pitch,
             seed,
         );
-        self.broadcast_packet_all(&packet);
+        self.broadcast_sound(&packet, position, variable_range(volume), None);
     }
 
     /// Spawns a cluster of particles in the world for all players in range.
@@ -2481,19 +2510,7 @@ impl World {
         seed: i64,
     ) {
         let packet = CSoundEffect::new(IdOr::Id(sound_id), category, position, volume, pitch, seed);
-
-        // Calculate the number of chunks the sound can be heard from based on its volume.
-        let audible_chunks = f64::from(volume.max(1.0)).ceil() as i32;
-        let chunk_pos = BlockPos::floored_v(*position).chunk_position();
-
-        let players = self.players.load();
-        let recipients = players.iter().filter(|p| {
-            let center = p.get_entity().chunk_pos.load();
-            // If the sound reaches their chunk, send it!
-            is_within_chebyshev_distance(chunk_pos, center, audible_chunks)
-        });
-
-        Self::broadcast_java_players(&packet, recipients);
+        self.broadcast_sound(&packet, position, variable_range(volume), None);
     }
 
     pub fn play_sound_raw_expect(
@@ -2507,22 +2524,29 @@ impl World {
     ) {
         let seed = rand::rng().random::<i64>();
         let packet = CSoundEffect::new(IdOr::Id(sound_id), category, position, volume, pitch, seed);
+        self.broadcast_sound(
+            &packet,
+            position,
+            variable_range(volume),
+            Some(player.gameprofile.id),
+        );
+    }
 
-        let audible_chunks = f64::from(volume.max(1.0)).ceil() as i32;
-        let chunk_pos = BlockPos::floored_v(*position).chunk_position();
-
+    /// `PlayerList.broadcast`: the players within `range` blocks of `position`,
+    /// but `except`.
+    pub(crate) fn broadcast_sound<P: ClientPacket>(
+        &self,
+        packet: &P,
+        position: &Vector3<f64>,
+        range: f64,
+        except: Option<uuid::Uuid>,
+    ) {
         let players = self.players.load();
         let recipients = players.iter().filter(|p| {
-            // Skip the expected player
-            if p.gameprofile.id == player.gameprofile.id {
-                return false;
-            }
-
-            let center = p.get_entity().chunk_pos.load();
-            is_within_chebyshev_distance(chunk_pos, center, audible_chunks)
+            except != Some(p.gameprofile.id)
+                && p.get_entity().pos.load().squared_distance_to_vec(position) < range * range
         });
-
-        Self::broadcast_java_players(&packet, recipients);
+        Self::broadcast_java_players(packet, recipients);
     }
 
     pub(crate) fn play_block_toggle_sound(&self, sound: Sound, position: BlockPos) {
@@ -2533,6 +2557,28 @@ impl World {
             .next_f32();
         self.play_sound_fine(
             sound,
+            SoundCategory::Blocks,
+            &position.to_centered_f64(),
+            1.0,
+            sample * 0.1 + 0.9,
+        );
+    }
+
+    /// Like [`Self::play_block_toggle_sound`], but excludes `player`.
+    pub(crate) fn play_block_toggle_sound_expect(
+        &self,
+        player: &Player,
+        sound: Sound,
+        position: BlockPos,
+    ) {
+        let sample = self
+            .random
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .next_f32();
+        self.play_sound_raw_expect(
+            player,
+            sound as u16,
             SoundCategory::Blocks,
             &position.to_centered_f64(),
             1.0,
@@ -10880,6 +10926,24 @@ fn block_entity_nbt(block_entity: &dyn BlockEntity) -> NbtCompound {
     let mut nbt = NbtCompound::new();
     block_entity.write_internal(&mut nbt);
     nbt
+}
+
+/// `SoundEvent.getRange` without a fixed range: 16 blocks, more when louder.
+fn variable_range(volume: f32) -> f64 {
+    16.0 * f64::from(volume.max(1.0))
+}
+
+/// `SoundEvent.getRange`.
+fn sound_range(
+    sound: &pumpkin_data::data_component_impl::IdOr<pumpkin_data::data_component_impl::SoundEvent>,
+    volume: f32,
+) -> f64 {
+    match sound {
+        pumpkin_data::data_component_impl::IdOr::Value(event) => event
+            .range
+            .map_or_else(|| variable_range(volume), f64::from),
+        pumpkin_data::data_component_impl::IdOr::Id(_) => variable_range(volume),
+    }
 }
 
 #[cfg(test)]

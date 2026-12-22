@@ -61,6 +61,12 @@ impl JavaClient {
                 // Remove 1 item from payment slot
                 beacon_entity.remove_stack_specific(0, 1);
                 beacon_entity.mark_dirty();
+                // `BeaconBlockEntity$1.set` (primary effect)
+                BeaconBlockEntity::play_sound(
+                    &player.world(),
+                    beacon_entity.position,
+                    Sound::BlockBeaconPowerSelect,
+                );
 
                 screen_handler.sync_state();
 

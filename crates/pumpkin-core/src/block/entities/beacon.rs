@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use pumpkin_data::effect::StatusEffect;
 use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::math::boundingbox::BoundingBox;
 use pumpkin_util::math::position::BlockPos;
@@ -117,6 +118,11 @@ impl BeaconBlockEntity {
         }
 
         true
+    }
+
+    /// `BeaconBlockEntity.playSound`.
+    pub fn play_sound(world: &World, position: BlockPos, sound: Sound) {
+        world.play_block_sound(sound, SoundCategory::Blocks, position);
     }
 
     pub fn update_base(&self, world: &Arc<World>) -> i32 {
@@ -341,14 +347,28 @@ impl BlockEntity for BeaconBlockEntity {
         self.metadata.get_custom_name()
     }
 
+    /// `BeaconBlockEntity.setRemoved` (block removal only; chunk unload is not hooked).
+    fn pre_remove_side_effects(&self, world: &Arc<World>, _state: pumpkin_data::BlockStateId) {
+        Self::play_sound(world, self.position, Sound::BlockBeaconDeactivate);
+    }
+
     fn tick(&self, world: &Arc<World>) {
         // Check properties every 80 ticks matching Java
         if world.get_time_of_day() % 80 == 0 {
             let levels = self.update_base(world);
-            self.levels.store(levels, Ordering::Relaxed);
+            let was_active = self.levels.swap(levels, Ordering::Relaxed) > 0;
 
             if levels > 0 {
                 self.apply_effects(world, levels);
+                Self::play_sound(world, self.position, Sound::BlockBeaconAmbient);
+            }
+            // `BeaconBlockEntity.tick`: activate / deactivate on change
+            match (was_active, levels > 0) {
+                (false, true) => Self::play_sound(world, self.position, Sound::BlockBeaconActivate),
+                (true, false) => {
+                    Self::play_sound(world, self.position, Sound::BlockBeaconDeactivate);
+                }
+                _ => {}
             }
         }
     }

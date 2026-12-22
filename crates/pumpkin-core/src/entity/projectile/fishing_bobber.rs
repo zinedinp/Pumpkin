@@ -229,10 +229,15 @@ impl FishingBobberEntity {
                         self.wait_countdown
                             .store(Self::roll_wait(self.time_reduction), Ordering::Relaxed);
 
-                        world.play_sound(
+                        // `FishingHook.catchingFish`
+                        let mut rng = rand::rng();
+                        let pitch = (rng.random::<f32>() - rng.random::<f32>()).mul_add(0.4, 1.0);
+                        world.play_sound_fine(
                             Sound::EntityFishingBobberSplash,
                             SoundCategory::Neutral,
                             &entity.pos.load(),
+                            0.25,
+                            pitch,
                         );
                     }
                 }

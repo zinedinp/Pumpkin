@@ -54,7 +54,10 @@ use pumpkin_data::game_rules::{GameRule, GameRuleValue};
 use pumpkin_data::item_stack::{DamageResult, ItemStack};
 use pumpkin_data::sound::SoundCategory;
 use pumpkin_data::{Block, Enchantment};
-use pumpkin_data::{damage::DamageType, sound::Sound};
+use pumpkin_data::{
+    damage::{DamageEffects, DamageType},
+    sound::Sound,
+};
 use pumpkin_inventory::entity_equipment::EntityEquipment;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_nbt::tag::NbtTag;
@@ -481,6 +484,11 @@ impl LivingEntity {
     }
 
     fn make_voice_sound(&self, caller: &dyn EntityBase, sound: Sound) {
+        // `Player.playSound`: the player's own client plays its voice already.
+        if caller.get_player().is_some() {
+            caller.play_entity_sound(sound, 1.0, self.get_pitch());
+            return;
+        }
         let custom_sound = caller.get_mob().and_then(|mob| mob.as_custom_sound());
         self.make_sound(
             sound,
@@ -3924,8 +3932,16 @@ impl LivingEntity {
         });
 
         let on_blocked = || {
+            // `BlocksAttacks.onBlocked`.
             if let Some(ref block_sound) = blocks_attacks.block_sound {
-                world.play_sound_event(block_sound, SoundCategory::Players, &player_pos);
+                let pitch = 0.8 + rand::rng().random::<f32>() * 0.4;
+                world.play_sound_event_fine(
+                    block_sound,
+                    caller.sound_source(),
+                    &player_pos,
+                    1.0,
+                    pitch,
+                );
             }
             world.play_bedrock_level_sound("item.shield.block", &player_pos, 0);
         };
@@ -4000,13 +4016,8 @@ impl LivingEntity {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if let Some(stack) = equipment_guard.equipment.get_mut(&slot) {
-                    let break_sound = stack
-                        .get_data_component::<pumpkin_data::data_component_impl::BreakSoundImpl>()
-                        .map(|bs| bs.sound.clone());
                     if stack.damage_item(durability_damage) == DamageResult::Broken {
-                        if let Some(ref sound) = break_sound {
-                            world.play_sound_event(sound, SoundCategory::Neutral, &player_pos);
-                        }
+                        // The client plays the break sound on this event.
                         world.send_entity_status(
                             &self.entity,
                             crate::entity::equipment_break_status(&slot),
@@ -4054,8 +4065,16 @@ impl LivingEntity {
                         player.start_cooldown(blocking_key, cooldown_ticks);
                     }
                     self.clear_active_hand();
+                    // `BlocksAttacks.disable`.
                     if let Some(ref disabled_sound) = blocks_attacks.disabled_sound {
-                        world.play_sound_event(disabled_sound, SoundCategory::Players, &player_pos);
+                        let pitch = 0.8 + rand::rng().random::<f32>() * 0.4;
+                        world.play_sound_event_fine(
+                            disabled_sound,
+                            caller.sound_source(),
+                            &player_pos,
+                            0.8,
+                            pitch,
+                        );
                     }
                     world.play_bedrock_level_sound("item.shield.break", &player_pos, 0);
                 }
@@ -4373,6 +4392,9 @@ impl LivingEntity {
     }
 
     fn death_sound(&self, entity: &dyn EntityBase) -> Sound {
+        if entity.get_player().is_some() {
+            return Sound::EntityPlayerDeath;
+        }
         if let Some(sound_source) = entity.get_mob().and_then(|x| x.as_custom_sound())
             && let Some(audio) = sound_source.death_sound()
         {
@@ -4383,6 +4405,9 @@ impl LivingEntity {
     }
 
     fn hurt_sound(&self, entity: &dyn EntityBase, damage_type: DamageType) -> Sound {
+        if entity.get_player().is_some() {
+            return player_hurt_sound(damage_type);
+        }
         if let Some(sound_source) = entity.get_mob().and_then(|x| x.as_custom_sound())
             && let Some(audio) = sound_source.hurt_sound_for_damage(damage_type)
         {
@@ -5692,8 +5717,17 @@ impl LivingEntity {
         match caller.get_mob().and_then(|mob| mob.mob_consume_sound(item)) {
             Some(sound) => world.play_sound_fine(sound, category, &pos, volume, pitch),
             None => {
+                // `Player.playSound`: the eater's client plays its own chewing.
+                let except = caller.get_player().map(|player| player.gameprofile.id);
                 if let Some(sound_event) = &consumable.sound_event {
-                    world.play_sound_event_fine(sound_event, category, &pos, volume, pitch);
+                    world.play_sound_event_except(
+                        except,
+                        sound_event,
+                        category,
+                        &pos,
+                        volume,
+                        pitch,
+                    );
                 }
             }
         }
@@ -5711,9 +5745,11 @@ impl LivingEntity {
                 .get_data_component::<ConsumableImpl>()
                 .and_then(|consumable| consumable.sound_event.as_ref())
             {
-                world.play_sound_event_fine(
+                // `FoodProperties.onConsume` → `Player.playSound`: not to the eater.
+                world.play_sound_event_except(
+                    Some(player.gameprofile.id),
                     sound_event,
-                    SoundCategory::Neutral,
+                    SoundCategory::Players,
                     &pos,
                     1.0,
                     rng.triangle(1.0, 0.4) as f32,
@@ -5722,13 +5758,7 @@ impl LivingEntity {
             player
                 .hunger_manager
                 .eat(player, food.nutrition as u8, food.saturation);
-            world.play_sound_fine(
-                Sound::EntityPlayerBurp,
-                SoundCategory::Players,
-                &pos,
-                0.5,
-                rng.random_range(0.9..1.0),
-            );
+            caller.play_entity_sound(Sound::EntityPlayerBurp, 0.5, rng.random_range(0.9..1.0));
             world.play_bedrock_level_sound("burp", &pos, -1);
         }
     }
@@ -6234,6 +6264,18 @@ pub fn source_weapon_item(source: Option<&dyn EntityBase>) -> Option<ItemStack> 
     source
         .get_living_entity()
         .map(|living| living.weapon_item(source))
+}
+
+/// `Player.getHurtSound`: `DamageEffects.sound()` of the damage type.
+fn player_hurt_sound(damage_type: DamageType) -> Sound {
+    match damage_type.effects {
+        None | Some(DamageEffects::Hurt) => Sound::EntityPlayerHurt,
+        Some(DamageEffects::Thorns) => Sound::EnchantThornsHit,
+        Some(DamageEffects::Drowning) => Sound::EntityPlayerHurtDrown,
+        Some(DamageEffects::Burning) => Sound::EntityPlayerHurtOnFire,
+        Some(DamageEffects::Poking) => Sound::EntityPlayerHurtSweetBerryBush,
+        Some(DamageEffects::Freezing) => Sound::EntityPlayerHurtFreeze,
+    }
 }
 
 #[cfg(test)]

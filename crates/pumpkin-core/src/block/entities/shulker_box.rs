@@ -5,6 +5,7 @@ use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::tag::Taggable;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::math::position::BlockPos;
+use pumpkin_util::random::RandomImpl;
 use std::any::Any;
 use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -308,14 +309,27 @@ impl ShulkerBoxBlockEntity {
         Self::play_sound(world, &self.position, i32::from(viewer_count));
     }
 
+    /// `ShulkerBoxBlockEntity.startOpen` / `stopOpen`.
     fn play_sound(world: &World, position: &BlockPos, viewer_count: i32) {
         let sound = if viewer_count > 0 {
             Sound::BlockShulkerBoxOpen
         } else {
             Sound::BlockShulkerBoxClose
         };
-
-        world.play_sound(sound, SoundCategory::Blocks, &position.to_f64());
+        let pitch = world
+            .random
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .next_f32()
+            * 0.1
+            + 0.9;
+        world.play_sound_fine(
+            sound,
+            SoundCategory::Blocks,
+            &position.to_centered_f64(),
+            0.5,
+            pitch,
+        );
     }
 }
 

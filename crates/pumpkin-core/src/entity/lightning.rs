@@ -5,7 +5,6 @@ use std::sync::{
 };
 
 use pumpkin_data::BlockId;
-use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::world::WorldEvent;
 use pumpkin_util::Difficulty;
 use pumpkin_util::math::boundingbox::BoundingBox;
@@ -193,24 +192,7 @@ impl EntityBase for LightningBoltEntity {
 
         if life == 2 {
             let world = entity.world.load();
-            let pos = entity.pos.load();
-
-            let pitch_thunder = 0.8 + rand::rng().random::<f32>() * 0.2;
-            world.play_sound_fine(
-                Sound::EntityLightningBoltThunder,
-                SoundCategory::Weather,
-                &pos,
-                10000.0,
-                pitch_thunder,
-            );
-            let pitch_impact = 0.5 + rand::rng().random::<f32>() * 0.2;
-            world.play_sound_fine(
-                Sound::EntityLightningBoltImpact,
-                SoundCategory::Weather,
-                &pos,
-                2.0,
-                pitch_impact,
-            );
+            // Thunder and impact are `LightningBolt.tick`'s client side.
 
             let difficulty = world.level_info.load().difficulty;
             if difficulty == Difficulty::Normal || difficulty == Difficulty::Hard {
