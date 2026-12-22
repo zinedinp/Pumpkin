@@ -1,9 +1,10 @@
 use std::any::Any;
 
+use crate::entity::EntityBase;
 use crate::entity::player::Player;
 use crate::item::{ItemBehaviour, ItemMetadata};
 use pumpkin_data::item::Item;
-use pumpkin_data::sound::{Sound, SoundCategory};
+use pumpkin_data::sound::Sound;
 use pumpkin_data::statistic::StatisticCategory;
 use pumpkin_util::Hand;
 
@@ -28,13 +29,8 @@ impl ItemBehaviour for SpyglassItem {
         _pitch: f32,
         hand: Hand,
     ) {
-        player.world().play_sound_fine(
-            Sound::ItemSpyglassUse,
-            SoundCategory::Players,
-            &player.position(),
-            1.0,
-            1.0,
-        );
+        // `Player.playSound`: not to this player, whose client played it.
+        player.play_entity_sound(Sound::ItemSpyglassUse, 1.0, 1.0);
         player.increment_stat(StatisticCategory::Used, i32::from(item.id), 1);
         let looking_at = player
             .get_target_entity(&player.world(), 128.0)
@@ -52,13 +48,8 @@ impl ItemBehaviour for SpyglassItem {
     }
 
     fn on_stopped_using(&self, _stack: &pumpkin_data::item_stack::ItemStack, player: &Player) {
-        player.world().play_sound_fine(
-            Sound::ItemSpyglassStopUsing,
-            SoundCategory::Players,
-            &player.position(),
-            1.0,
-            1.0,
-        );
+        // `Player.playSound`: not to this player, whose client played it.
+        player.play_entity_sound(Sound::ItemSpyglassStopUsing, 1.0, 1.0);
     }
 
     fn get_use_duration(&self) -> i32 {

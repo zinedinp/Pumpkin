@@ -616,12 +616,15 @@ fn finish_empty_filled_bucket(
 ) {
     let item = bucket_stack.item;
     let evaporated = bucket_evaporates(item, world, &place_pos);
+    // `BucketItem.playEmptySound`: not to the user, whose client played it.
+    let play_empty = |category| match player {
+        Some(player) => {
+            world.play_block_sound_expect(player, get_empty_sound(item), category, place_pos);
+        }
+        None => world.play_block_sound(get_empty_sound(item), category, place_pos),
+    };
     if item.id == Item::SULFUR_CUBE_BUCKET.id {
-        world.play_sound(
-            get_empty_sound(item),
-            SoundCategory::Neutral,
-            &place_pos.to_f64(),
-        );
+        play_empty(SoundCategory::Neutral);
     } else if item.id != Item::POWDER_SNOW_BUCKET.id && !evaporated {
         let sound_category = if get_mob_for_bucket(item).is_some() {
             SoundCategory::Neutral
@@ -629,14 +632,10 @@ fn finish_empty_filled_bucket(
             SoundCategory::Blocks
         };
 
-        world.play_sound(get_empty_sound(item), sound_category, &place_pos.to_f64());
+        play_empty(sound_category);
         world.emit_game_event(GameEvent::FluidPlace.name(), place_pos.to_f64());
     } else if get_mob_for_bucket(item).is_some() && evaporated {
-        world.play_sound(
-            get_empty_sound(item),
-            SoundCategory::Neutral,
-            &place_pos.to_f64(),
-        );
+        play_empty(SoundCategory::Neutral);
     }
 
     if let Some((entity_type, _)) = get_mob_for_bucket(item) {
@@ -749,11 +748,8 @@ impl ItemBehaviour for EmptyBucketItem {
             return;
         };
 
-        world.play_sound(
-            get_fill_sound(filled_item),
-            SoundCategory::Blocks,
-            &block_pos.to_f64(),
-        );
+        // `BucketItem.use` → `Player.playSound`: not to this player.
+        player.play_entity_sound(get_fill_sound(filled_item), 1.0, 1.0);
         world.emit_game_event(GameEvent::FluidPickup.name(), block_pos.to_f64());
         player.increment_stat(StatisticCategory::Used, i32::from(item.id), 1);
 

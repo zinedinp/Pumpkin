@@ -2677,6 +2677,7 @@ impl Player {
                     yaw: respawn_point.yaw,
                     pitch: respawn_point.pitch,
                     dimension: respawn_point.dimension.clone(),
+                    depleted_anchor: None,
                 });
             }
             return None;
@@ -2695,6 +2696,7 @@ impl Player {
                     yaw: respawn_point.yaw,
                     pitch: 0.0,
                     dimension: respawn_point.dimension.clone(),
+                    depleted_anchor: None,
                 });
             }
             return None;
@@ -2728,6 +2730,7 @@ impl Player {
                     yaw: respawn_point.yaw,
                     pitch: 0.0,
                     dimension: respawn_point.dimension.clone(),
+                    depleted_anchor: None,
                 });
             }
             return None;
@@ -10288,6 +10291,8 @@ pub struct CalculatedRespawnPoint {
     pub pitch: f32,
     /// The dimension to spawn in.
     pub dimension: Dimension,
+    /// The respawn anchor that lost a charge for this respawn.
+    pub depleted_anchor: Option<BlockPos>,
 }
 
 /// Represents the player's chat mode settings.
