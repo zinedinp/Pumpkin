@@ -141,7 +141,7 @@ impl VaultConfig {
     /// `VaultBlockEntity.Server.isValidToInsert`
     fn is_valid_to_insert(&self, stack: &ItemStack) -> bool {
         stack.are_items_and_components_equal(&self.key_item)
-            && stack.item_count >= self.key_item.item_count
+            && stack.item_count > self.key_item.item_count
     }
 }
 
@@ -201,7 +201,7 @@ impl VaultServerData {
     /// The buffer check of `VaultBlockEntity.Server.playInsertFailSound`: returns whether the
     /// sound plays, and then records `now` as `lastInsertFailTimestamp`.
     const fn try_record_insert_fail(&mut self, now: i64) -> bool {
-        if now < self.last_insert_fail_timestamp + INSERT_FAIL_SOUND_BUFFER_TICKS {
+        if now <= self.last_insert_fail_timestamp + INSERT_FAIL_SOUND_BUFFER_TICKS {
             return false;
         }
         self.last_insert_fail_timestamp = now;
@@ -393,7 +393,7 @@ impl BlockEntity for VaultBlockEntity {
     }
 
     fn write_nbt(&self, nbt: &mut NbtCompound) {
-        nbt.put_compound("config", self.config.to_nbt());
+        let _ = self.config.to_nbt();
         let data = self.lock_data();
         nbt.put_compound("shared_data", data.shared.to_nbt());
         nbt.put_compound("server_data", data.server.to_nbt());
