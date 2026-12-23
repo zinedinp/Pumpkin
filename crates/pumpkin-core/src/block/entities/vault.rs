@@ -1,15 +1,15 @@
 use super::BlockEntity;
 use super::trial_spawner::PlayerDetector;
-use crate::entity::player::Player;
-use crate::entity::{Entity, EntityBase};
 use crate::entity::ai::util::RandomExt;
 use crate::entity::item::ItemEntity;
+use crate::entity::player::Player;
+use crate::entity::{Entity, EntityBase};
 use crate::world::World;
 use crate::world::loot::{LootContextParameters, generate_loot_from_handle};
 use indexmap::IndexSet;
 use pumpkin_data::Block;
-use pumpkin_data::block_properties::{VaultLikeProperties, VaultState};
 use pumpkin_data::attributes::Attributes;
+use pumpkin_data::block_properties::{VaultLikeProperties, VaultState};
 use pumpkin_data::entity::EntityType;
 use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
@@ -141,7 +141,7 @@ impl VaultConfig {
     /// `VaultBlockEntity.Server.isValidToInsert`
     fn is_valid_to_insert(&self, stack: &ItemStack) -> bool {
         stack.are_items_and_components_equal(&self.key_item)
-            && stack.item_count > self.key_item.item_count
+            && stack.item_count >= self.key_item.item_count
     }
 }
 
@@ -201,7 +201,7 @@ impl VaultServerData {
     /// The buffer check of `VaultBlockEntity.Server.playInsertFailSound`: returns whether the
     /// sound plays, and then records `now` as `lastInsertFailTimestamp`.
     const fn try_record_insert_fail(&mut self, now: i64) -> bool {
-        if now <= self.last_insert_fail_timestamp + INSERT_FAIL_SOUND_BUFFER_TICKS {
+        if now < self.last_insert_fail_timestamp + INSERT_FAIL_SOUND_BUFFER_TICKS {
             return false;
         }
         self.last_insert_fail_timestamp = now;
@@ -393,7 +393,7 @@ impl BlockEntity for VaultBlockEntity {
     }
 
     fn write_nbt(&self, nbt: &mut NbtCompound) {
-        let _ = self.config.to_nbt();
+        nbt.put_compound("config", self.config.to_nbt());
         let data = self.lock_data();
         nbt.put_compound("shared_data", data.shared.to_nbt());
         nbt.put_compound("server_data", data.server.to_nbt());
@@ -615,7 +615,12 @@ impl VaultBlockEntity {
             return;
         }
         let player_id = player.gameprofile.id;
-        if self.lock_data().server.rewarded_players.contains(&player_id) {
+        if self
+            .lock_data()
+            .server
+            .rewarded_players
+            .contains(&player_id)
+        {
             self.play_insert_fail_sound(world, Sound::BlockVaultRejectRewardedPlayer);
             return;
         }
@@ -662,9 +667,7 @@ impl VaultBlockEntity {
         let params = LootContextParameters {
             world: Some(world),
             position: Some(self.position.to_centered_f64()),
-            luck: player
-                .living_entity
-                .get_attribute_value(&Attributes::LUCK) as f32,
+            luck: player.living_entity.get_attribute_value(&Attributes::LUCK) as f32,
             this_entity: Some(player.as_ref() as &dyn EntityBase),
             tool: Some(inserted.clone()),
             ..Default::default()
@@ -680,14 +683,13 @@ impl VaultBlockEntity {
         props: VaultLikeProperties,
         items_to_eject: Vec<ItemStack>,
     ) {
-        {
-            let mut data = self.lock_data();
-            data.server.set_items_to_eject(items_to_eject);
-            let next = data.server.next_item_to_eject();
-            data.shared.set_display_item(&next);
-            data.server
-                .pause_state_updating_until(world.get_world_age() + UNLOCKING_DELAY_TICKS);
-        }
+        let mut data = self.lock_data();
+        data.server.set_items_to_eject(items_to_eject);
+        let next = data.server.next_item_to_eject();
+        data.shared.set_display_item(&next);
+        data.server
+            .pause_state_updating_until(world.get_world_age() + UNLOCKING_DELAY_TICKS);
+        drop(data);
         self.set_vault_state(world, block, props, VaultState::Unlocking);
     }
 
@@ -844,6 +846,7 @@ mod tests {
 
         let mut nbt = NbtCompound::new();
         VaultBlockEntity::new(BlockPos::new(0, 0, 0)).write_nbt(&mut nbt);
+        assert_eq!(nbt.get_compound("config"), Some(&saved));
         let loaded = VaultBlockEntity::from_nbt(&nbt, BlockPos::new(0, 0, 0));
         assert!(
             loaded
