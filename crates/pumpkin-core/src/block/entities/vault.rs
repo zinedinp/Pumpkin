@@ -1,6 +1,7 @@
 use super::BlockEntity;
 use super::trial_spawner::PlayerDetector;
-use crate::entity::Entity;
+use crate::entity::player::Player;
+use crate::entity::{Entity, EntityBase};
 use crate::entity::ai::util::RandomExt;
 use crate::entity::item::ItemEntity;
 use crate::world::World;
@@ -8,10 +9,14 @@ use crate::world::loot::{LootContextParameters, generate_loot_from_handle};
 use indexmap::IndexSet;
 use pumpkin_data::Block;
 use pumpkin_data::block_properties::{VaultLikeProperties, VaultState};
+use pumpkin_data::attributes::Attributes;
 use pumpkin_data::entity::EntityType;
+use pumpkin_data::item::Item;
 use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::{Sound, SoundCategory};
+use pumpkin_data::statistic::StatisticCategory;
 use pumpkin_data::world::WorldEvent;
+use pumpkin_inventory::screen_handler::InventoryPlayer;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_nbt::tag::NbtTag;
 use pumpkin_util::math::position::BlockPos;
@@ -23,6 +28,8 @@ use uuid::Uuid;
 
 /// `VaultBlockEntity.Server.UNLOCKING_DELAY_TICKS`
 const UNLOCKING_DELAY_TICKS: i64 = 14;
+/// `VaultBlockEntity.Server.INSERT_FAIL_SOUND_BUFFER_TICKS`
+const INSERT_FAIL_SOUND_BUFFER_TICKS: i64 = 15;
 /// `VaultBlockEntity.Server.DISPLAY_CYCLE_TICK_RATE`
 const DISPLAY_CYCLE_TICK_RATE: i64 = 20;
 /// `VaultState.UPDATE_CONNECTED_PLAYERS_TICK_RATE`
@@ -56,23 +63,20 @@ fn write_uuid_set(nbt: &mut NbtCompound, name: &str, uuids: &IndexSet<Uuid>) {
 
 /// `VaultConfig`, with `VaultConfig.DEFAULT` when the `config` tag is absent or invalid.
 struct VaultConfig {
-    /// The `config` compound as loaded, saved back unchanged.
-    raw: Option<NbtCompound>,
     loot_table: String,
     activation_range: f64,
     deactivation_range: f64,
-    has_key_item: bool,
+    key_item: ItemStack,
     override_loot_table_to_display: Option<String>,
 }
 
 impl Default for VaultConfig {
     fn default() -> Self {
         Self {
-            raw: None,
             loot_table: DEFAULT_LOOT_TABLE.to_owned(),
             activation_range: DEFAULT_ACTIVATION_RANGE,
             deactivation_range: DEFAULT_DEACTIVATION_RANGE,
-            has_key_item: true,
+            key_item: ItemStack::new(1, &Item::TRIAL_KEY),
             override_loot_table_to_display: None,
         }
     }
@@ -82,45 +86,73 @@ impl VaultConfig {
     /// `VaultConfig.CODEC`, including `validate`.
     fn from_nbt(nbt: &NbtCompound) -> Self {
         let activation_range = nbt
-            .get_double("activation_range")
+            .get_numeric_double("activation_range")
             .unwrap_or(DEFAULT_ACTIVATION_RANGE);
         let deactivation_range = nbt
-            .get_double("deactivation_range")
+            .get_numeric_double("deactivation_range")
             .unwrap_or(DEFAULT_DEACTIVATION_RANGE);
         if activation_range > deactivation_range {
             return Self::default();
         }
         Self {
-            raw: Some(nbt.clone()),
             loot_table: nbt
                 .get_string("loot_table")
                 .unwrap_or(DEFAULT_LOOT_TABLE)
                 .to_owned(),
             activation_range,
             deactivation_range,
-            // `ItemStack.lenientOptionalFieldOf("key_item")` reads an absent key as empty.
-            has_key_item: nbt
+            // `ItemStack.lenientOptionalFieldOf("key_item")` reads an absent or bad key as empty.
+            key_item: nbt
                 .get_compound("key_item")
                 .and_then(ItemStack::read_item_stack)
-                .is_some(),
+                .unwrap_or_else(|| ItemStack::EMPTY.clone()),
             override_loot_table_to_display: nbt
                 .get_string("override_loot_table_to_display")
                 .map(str::to_owned),
         }
     }
 
+    /// `VaultConfig.CODEC` encoding: fields equal to their default are left out.
+    fn to_nbt(&self) -> NbtCompound {
+        let mut nbt = NbtCompound::new();
+        if self.loot_table != DEFAULT_LOOT_TABLE {
+            nbt.put_string("loot_table", self.loot_table.clone());
+        }
+        if self.activation_range != DEFAULT_ACTIVATION_RANGE {
+            nbt.put_double("activation_range", self.activation_range);
+        }
+        if self.deactivation_range != DEFAULT_DEACTIVATION_RANGE {
+            nbt.put_double("deactivation_range", self.deactivation_range);
+        }
+        if let Some(key_item) = self.key_item.to_nbt() {
+            nbt.put_compound("key_item", key_item);
+        }
+        if let Some(loot_table) = &self.override_loot_table_to_display {
+            nbt.put_string("override_loot_table_to_display", loot_table.clone());
+        }
+        nbt
+    }
+
     /// `VaultBlockEntity.Server.canEjectReward`
-    fn can_eject_reward(&self, state: VaultState) -> bool {
-        self.has_key_item && state != VaultState::Inactive
+    const fn can_eject_reward(&self, state: VaultState) -> bool {
+        !self.key_item.is_empty() && !matches!(state, VaultState::Inactive)
+    }
+
+    /// `VaultBlockEntity.Server.isValidToInsert`
+    fn is_valid_to_insert(&self, stack: &ItemStack) -> bool {
+        stack.are_items_and_components_equal(&self.key_item)
+            && stack.item_count >= self.key_item.item_count
     }
 }
 
-/// `VaultServerData`, without the unsaved `lastInsertFailTimestamp`.
+/// `VaultServerData`
 #[derive(Default)]
 struct VaultServerData {
     rewarded_players: IndexSet<Uuid>,
     state_updating_resumes_at: i64,
     items_to_eject: Vec<ItemStack>,
+    /// Not saved.
+    last_insert_fail_timestamp: i64,
     total_ejections_needed: i32,
     is_dirty: bool,
 }
@@ -139,6 +171,7 @@ impl VaultServerData {
                         .collect()
                 })
                 .unwrap_or_default(),
+            last_insert_fail_timestamp: 0,
             total_ejections_needed: nbt.get_numeric_int("total_ejections_needed").unwrap_or(0),
             is_dirty: false,
         }
@@ -163,6 +196,16 @@ impl VaultServerData {
             nbt.put_int("total_ejections_needed", self.total_ejections_needed);
         }
         nbt
+    }
+
+    /// The buffer check of `VaultBlockEntity.Server.playInsertFailSound`: returns whether the
+    /// sound plays, and then records `now` as `lastInsertFailTimestamp`.
+    const fn try_record_insert_fail(&mut self, now: i64) -> bool {
+        if now < self.last_insert_fail_timestamp + INSERT_FAIL_SOUND_BUFFER_TICKS {
+            return false;
+        }
+        self.last_insert_fail_timestamp = now;
+        true
     }
 
     /// `VaultServerData.addToRewardedPlayers`
@@ -350,9 +393,7 @@ impl BlockEntity for VaultBlockEntity {
     }
 
     fn write_nbt(&self, nbt: &mut NbtCompound) {
-        if let Some(cfg) = &self.config.raw {
-            nbt.put_compound("config", cfg.clone());
-        }
+        nbt.put_compound("config", self.config.to_nbt());
         let data = self.lock_data();
         nbt.put_compound("shared_data", data.shared.to_nbt());
         nbt.put_compound("server_data", data.server.to_nbt());
@@ -435,12 +476,6 @@ impl VaultBlockEntity {
         self.data
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-
-    /// `VaultConfig.lootTable`
-    #[must_use]
-    pub fn loot_table(&self) -> &str {
-        &self.config.loot_table
     }
 
     /// `VaultState.tickAndGetNext`. Returns the next state and the item to eject with its
@@ -563,25 +598,37 @@ impl VaultBlockEntity {
         results.swap_remove(index)
     }
 
-    /// The tail of `VaultBlockEntity.Server.tryInsertKey` after the key is consumed: `unlock`,
-    /// `addToRewardedPlayers`, then `updateConnectedPlayersWithinRange`.
-    pub fn unlock(
+    /// `VaultBlockEntity.Server.tryInsertKey`
+    pub fn try_insert_key(
         &self,
         world: &Arc<World>,
         block: &Block,
         props: VaultLikeProperties,
-        items_to_eject: Vec<ItemStack>,
-        player_id: Uuid,
+        player: &Arc<Player>,
+        stack: &mut ItemStack,
     ) {
-        {
-            let mut data = self.lock_data();
-            data.server.set_items_to_eject(items_to_eject);
-            let next = data.server.next_item_to_eject();
-            data.shared.set_display_item(&next);
-            data.server
-                .pause_state_updating_until(world.get_world_age() + UNLOCKING_DELAY_TICKS);
-        };
-        self.set_vault_state(world, block, props, VaultState::Unlocking);
+        if !self.config.can_eject_reward(props.vault_state) {
+            return;
+        }
+        if !self.config.is_valid_to_insert(stack) {
+            self.play_insert_fail_sound(world, Sound::BlockVaultInsertItemFail);
+            return;
+        }
+        let player_id = player.gameprofile.id;
+        if self.lock_data().server.rewarded_players.contains(&player_id) {
+            self.play_insert_fail_sound(world, Sound::BlockVaultRejectRewardedPlayer);
+            return;
+        }
+        let items_to_eject = self.resolve_items_to_eject(world, player, stack);
+        if items_to_eject.is_empty() {
+            return;
+        }
+        player.increment_stat(StatisticCategory::Used, i32::from(stack.item.id), 1);
+        // `ItemStack.consume`: kept with infinite materials.
+        if !player.has_infinite_materials() {
+            stack.decrement(self.config.key_item.item_count);
+        }
+        self.unlock(world, block, props, items_to_eject);
         let mut data = self.lock_data();
         let VaultData { server, shared } = &mut *data;
         server.add_to_rewarded_players(player_id);
@@ -591,6 +638,57 @@ impl VaultBlockEntity {
             &server.rewarded_players,
             self.config.deactivation_range,
         );
+    }
+
+    /// `VaultBlockEntity.Server.playInsertFailSound`
+    fn play_insert_fail_sound(&self, world: &World, sound: Sound) {
+        let now = world.get_world_age();
+        let play = self.lock_data().server.try_record_insert_fail(now);
+        if play {
+            world.play_block_sound(sound, SoundCategory::Blocks, self.position);
+        }
+    }
+
+    /// `VaultBlockEntity.Server.resolveItemsToEject`
+    fn resolve_items_to_eject(
+        &self,
+        world: &World,
+        player: &Arc<Player>,
+        inserted: &ItemStack,
+    ) -> Vec<ItemStack> {
+        let Some(handle) = world.get_loot_table(&self.config.loot_table) else {
+            return Vec::new();
+        };
+        let params = LootContextParameters {
+            world: Some(world),
+            position: Some(self.position.to_centered_f64()),
+            luck: player
+                .living_entity
+                .get_attribute_value(&Attributes::LUCK) as f32,
+            this_entity: Some(player.as_ref() as &dyn EntityBase),
+            tool: Some(inserted.clone()),
+            ..Default::default()
+        };
+        generate_loot_from_handle(&handle, rand::random(), &params)
+    }
+
+    /// `VaultBlockEntity.Server.unlock`
+    fn unlock(
+        &self,
+        world: &Arc<World>,
+        block: &Block,
+        props: VaultLikeProperties,
+        items_to_eject: Vec<ItemStack>,
+    ) {
+        {
+            let mut data = self.lock_data();
+            data.server.set_items_to_eject(items_to_eject);
+            let next = data.server.next_item_to_eject();
+            data.shared.set_display_item(&next);
+            data.server
+                .pause_state_updating_until(world.get_world_age() + UNLOCKING_DELAY_TICKS);
+        }
+        self.set_vault_state(world, block, props, VaultState::Unlocking);
     }
 
     /// `VaultBlockEntity.Server.setVaultState`, then `VaultState.onTransition`
@@ -664,17 +762,11 @@ impl VaultBlockEntity {
             0.4f32.mul_add(progress, 0.8),
         );
     }
-
-    /// `VaultServerData.hasRewardedPlayer`
-    pub fn has_rewarded(&self, player_id: &Uuid) -> bool {
-        self.lock_data().server.rewarded_players.contains(player_id)
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::item::Item;
 
     /// UUID `00000001-0000-0002-0000-000300000004`, stored by vanilla as `[I; 1, 2, 3, 4]`.
     fn uuid_tag() -> NbtTag {
@@ -739,5 +831,57 @@ mod tests {
         let data = vault.lock_data();
         assert_eq!(data.server.items_to_eject.len(), 1);
         assert_eq!(data.server.total_ejections_needed, 0);
+    }
+
+    #[test]
+    fn default_config_is_written_and_read_back() {
+        let saved = VaultConfig::default().to_nbt();
+        // `VaultConfig.DEFAULT` encodes to its key item alone.
+        assert_eq!(saved.child_tags.len(), 1);
+        let key = saved.get_compound("key_item").expect("key_item");
+        assert_eq!(key.get_string("id"), Some("minecraft:trial_key"));
+        assert_eq!(key.get_numeric_int("count"), Some(1));
+
+        let mut nbt = NbtCompound::new();
+        VaultBlockEntity::new(BlockPos::new(0, 0, 0)).write_nbt(&mut nbt);
+        let loaded = VaultBlockEntity::from_nbt(&nbt, BlockPos::new(0, 0, 0));
+        assert!(
+            loaded
+                .config
+                .key_item
+                .are_equal(&ItemStack::new(1, &Item::TRIAL_KEY))
+        );
+
+        // An explicit config without `key_item` loads as keyless, so nothing can be inserted.
+        let mut keyless = NbtCompound::new();
+        keyless.put_compound("config", NbtCompound::new());
+        let loaded = VaultBlockEntity::from_nbt(&keyless, BlockPos::new(0, 0, 0));
+        assert!(!loaded.config.can_eject_reward(VaultState::Active));
+        assert_eq!(loaded.config.to_nbt(), NbtCompound::new());
+    }
+
+    #[test]
+    fn key_must_match_item_components_and_count() {
+        let mut key = ItemStack::new(2, &Item::OMINOUS_TRIAL_KEY);
+        key.set_custom_name("Vault key".to_owned());
+        let mut config = NbtCompound::new();
+        config.put_compound("key_item", key.to_nbt().expect("key"));
+        let config = VaultConfig::from_nbt(&config);
+
+        assert!(config.is_valid_to_insert(&key));
+        assert!(config.is_valid_to_insert(&key.copy_with_count(5)));
+        assert!(!config.is_valid_to_insert(&key.copy_with_count(1)));
+        assert!(!config.is_valid_to_insert(&ItemStack::new(2, &Item::OMINOUS_TRIAL_KEY)));
+        assert!(!config.is_valid_to_insert(&ItemStack::new(2, &Item::TRIAL_KEY)));
+    }
+
+    #[test]
+    fn insert_fail_sound_waits_fifteen_ticks() {
+        let mut data = VaultServerData::default();
+        assert!(data.try_record_insert_fail(100));
+        assert!(!data.try_record_insert_fail(114));
+        assert!(data.try_record_insert_fail(115));
+        // Not saved.
+        assert_eq!(data.to_nbt(), NbtCompound::new());
     }
 }

@@ -2,15 +2,11 @@ use std::sync::Arc;
 
 use pumpkin_data::BlockStateId;
 use pumpkin_data::block_properties::{VaultLikeProperties, VaultState};
-use pumpkin_data::item::Item;
-use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_macros::pumpkin_block;
 
 use crate::block::entities::vault::VaultBlockEntity;
 use crate::block::registry::BlockActionResult;
 use crate::block::{BlockBehaviour, OnPlaceArgs, PlacedArgs, UseWithItemArgs};
-use crate::entity::EntityBase;
-use crate::world::loot::{LootContextParameters, generate_loot_from_handle};
 
 #[pumpkin_block("minecraft:vault")]
 pub struct VaultBlock;
@@ -32,6 +28,7 @@ impl BlockBehaviour for VaultBlock {
         args.world.add_block_entity(Arc::new(entity));
     }
 
+    /// `VaultBlock.useItemOn`
     fn use_with_item(&self, args: UseWithItemArgs<'_>) -> BlockActionResult {
         if args.item_stack.is_empty() {
             return BlockActionResult::PassToDefaultBlockAction;
@@ -49,54 +46,13 @@ impl BlockBehaviour for VaultBlock {
             return BlockActionResult::PassToDefaultBlockAction;
         };
 
-        let item_id = args.item_stack.item.id;
-        let is_valid_key = if props.ominous {
-            item_id == Item::OMINOUS_TRIAL_KEY.id
-        } else {
-            item_id == Item::TRIAL_KEY.id
-        };
-
-        if !is_valid_key {
-            args.world.play_sound(
-                Sound::BlockVaultInsertItemFail,
-                SoundCategory::Blocks,
-                &args.position.to_f64(),
-            );
-            return BlockActionResult::SuccessServer;
-        }
-
-        let player_uuid = args.player.gameprofile.id;
-
-        if vault_entity.has_rewarded(&player_uuid) {
-            args.world.play_sound(
-                Sound::BlockVaultRejectRewardedPlayer,
-                SoundCategory::Blocks,
-                &args.position.to_f64(),
-            );
-            return BlockActionResult::SuccessServer;
-        }
-
-        // `VaultBlockEntity.Server.tryInsertKey`
-        let loot_stacks = args
-            .world
-            .get_loot_table(vault_entity.loot_table())
-            .map(|handle| {
-                let params = LootContextParameters {
-                    world: Some(args.world),
-                    position: Some(args.position.to_centered_f64()),
-                    this_entity: Some(args.player.as_ref() as &dyn EntityBase),
-                    ..Default::default()
-                };
-                generate_loot_from_handle(&handle, rand::random(), &params)
-            })
-            .unwrap_or_default();
-        if loot_stacks.is_empty() {
-            return BlockActionResult::SuccessServer;
-        }
-
-        args.item_stack
-            .decrement_unless_creative(args.player.gamemode.load(), 1);
-        vault_entity.unlock(args.world, args.block, props, loot_stacks, player_uuid);
+        vault_entity.try_insert_key(
+            args.world,
+            args.block,
+            props,
+            args.player,
+            args.item_stack,
+        );
 
         BlockActionResult::SuccessServer
     }
