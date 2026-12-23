@@ -64,8 +64,18 @@ impl serde::ser::Error for WritingError {
     }
 }
 
-struct NetworkReadDataSource<'a, R: NetworkReadExt + ?Sized>(&'a mut R);
+pub(crate) fn read_unnamed_compound(
+    seq: &mut impl NetworkReadExt,
+) -> Result<NbtCompound, ReadingError> {
+    if seq.get_u8()? != pumpkin_nbt::COMPOUND_ID {
+        return Err(ReadingError::Message("Expected an NBT compound".into()));
+    }
+    let mut helper =
+        pumpkin_nbt::deserializer::NbtReadHelperJava::new(NetworkReadDataSource::<_, true>(seq));
+    NbtCompound::deserialize_content(&mut helper).map_err(|e| ReadingError::Message(e.to_string()))
+}
 
+/// Only a real end of input reads as EOF; anything else is invalid data.
 #[expect(
     clippy::needless_pass_by_value,
     reason = "used as `map_err(nbt_from_reading)`"
@@ -80,11 +90,23 @@ fn nbt_from_reading(err: ReadingError) -> pumpkin_nbt::Error {
     pumpkin_nbt::Error::Incomplete(std::io::Error::new(kind, err.to_string()))
 }
 
-impl<'a, R: NetworkReadExt + ?Sized> pumpkin_nbt::deserializer::NbtDataSource<'a>
-    for NetworkReadDataSource<'a, R>
+struct NetworkReadDataSource<'a, R: NetworkReadExt + ?Sized, const REQUIRE_END: bool>(&'a mut R);
+
+impl<'a, R: NetworkReadExt + ?Sized, const REQUIRE_END: bool>
+    pumpkin_nbt::deserializer::NbtDataSource<'a> for NetworkReadDataSource<'a, R, REQUIRE_END>
 {
     fn read_u8(&mut self) -> Result<u8, pumpkin_nbt::Error> {
-        self.0.get_u8().map_err(nbt_from_reading)
+        self.0.get_u8().map_err(|e| {
+            // The permissive compound reader treats UnexpectedEof as TAG_End.
+            if REQUIRE_END {
+                pumpkin_nbt::Error::Incomplete(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    e.to_string(),
+                ))
+            } else {
+                nbt_from_reading(e)
+            }
+        })
     }
 
     fn read_bytes(&mut self, buf: &mut [u8]) -> Result<(), pumpkin_nbt::Error> {
@@ -242,8 +264,9 @@ pub trait NetworkReadExt {
             if tag_id == pumpkin_nbt::END_ID {
                 return Ok(None);
             }
-            let mut helper =
-                pumpkin_nbt::deserializer::NbtReadHelperJava::new(NetworkReadDataSource(self));
+            let mut helper = pumpkin_nbt::deserializer::NbtReadHelperJava::new(
+                NetworkReadDataSource::<_, false>(self),
+            );
             if *version < JavaMinecraftVersion::V_1_20_2 {
                 let _name = helper
                     .get_string()
@@ -1153,11 +1176,10 @@ impl<W: Write> NetworkWriteExt for W {
     }
 
     fn write_string_bounded(&mut self, data: &str, bound: usize) -> Result<(), WritingError> {
-        if data.len() > bound {
+        // Java limits UTF-16 code units, but the wire prefix counts UTF-8 bytes.
+        if data.len() > bound && data.encode_utf16().nth(bound).is_some() {
             return Err(WritingError::Message(format!(
-                "string length {} exceeds bound {}",
-                data.len(),
-                bound
+                "string exceeds the limit of {bound} UTF-16 code units"
             )));
         }
         self.write_var_int(&data.len().try_into().map_err(|_| {

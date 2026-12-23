@@ -69,7 +69,7 @@ impl CommandExecutor for GiveExecutor {
                 [
                     TextComponent::text(item_count.to_string()),
                     TextComponent::text("[")
-                        .add_child(item.translated_name())
+                        .add_child(parsed_stack.translated_name())
                         .add_child(TextComponent::text("]"))
                         .hover_event(HoverEvent::ShowItem {
                             id: item_name.to_string().into(),
@@ -86,7 +86,7 @@ impl CommandExecutor for GiveExecutor {
                 [
                     TextComponent::text(item_count.to_string()),
                     TextComponent::text("[")
-                        .add_child(item.translated_name())
+                        .add_child(parsed_stack.translated_name())
                         .add_child(TextComponent::text("]"))
                         .hover_event(HoverEvent::ShowItem {
                             id: item_name.to_string().into(),

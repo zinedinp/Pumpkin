@@ -68,6 +68,7 @@ impl JavaClient {
         );
         let vehicle_entity = vehicle.get_entity();
         let old_pos = vehicle_entity.pos.load();
+        // "Moved too quickly" runs in `move_check` below (`MovedTooQuickly`).
         let old_y = old_pos.y;
         // Vanilla's `absSnapTo` keeps the client's rotation even for a refused move.
         vehicle_entity.set_rotation(wrap_degrees(packet.yaw), wrap_degrees(packet.pitch));

@@ -1,12 +1,10 @@
-use std::sync::Arc;
-
 use pumpkin_data::BlockStateId;
 use pumpkin_data::block_properties::{VaultLikeProperties, VaultState};
 use pumpkin_macros::pumpkin_block;
 
 use crate::block::entities::vault::VaultBlockEntity;
 use crate::block::registry::BlockActionResult;
-use crate::block::{BlockBehaviour, OnPlaceArgs, PlacedArgs, UseWithItemArgs};
+use crate::block::{BlockBehaviour, OnPlaceArgs, UseWithItemArgs};
 
 #[pumpkin_block("minecraft:vault")]
 pub struct VaultBlock;
@@ -21,11 +19,6 @@ impl BlockBehaviour for VaultBlock {
             .get_horizontal_facing()
             .opposite();
         props.to_state_id(args.block)
-    }
-
-    fn placed(&self, args: PlacedArgs<'_>) {
-        let entity = VaultBlockEntity::new(*args.position);
-        args.world.add_block_entity(Arc::new(entity));
     }
 
     /// `VaultBlock.useItemOn`
