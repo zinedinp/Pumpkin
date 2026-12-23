@@ -105,16 +105,6 @@ impl JavaClient {
 
         let inventory = player.inventory();
         let mut item = inventory.get_stack_in_hand(hand);
-        // TODO: vanilla ItemStack.useOn awards ITEM_USED after Item.useOn, only on a successful item interaction
-        if !item.is_empty() {
-            player.increment_stat(StatisticCategory::Used, item.item.id as i32, 1);
-        }
-        if !Arc::ptr_eq(&player.world(), &world) {
-            return Ok(());
-        }
-        // statistic event may change the block and hand stack
-        let block = world.get_block(&position);
-        item = inventory.get_stack_in_hand(hand);
         let before = item.clone();
         let held_item_empty = inventory.held_item().is_empty();
         let off_hand_item_empty = inventory.off_hand_item().is_empty();
@@ -205,6 +195,11 @@ impl JavaClient {
             if player.gamemode.load() != GameMode::Creative {
                 item.decrement(1);
             }
+        }
+
+        // `ItemStack.useOn`: ITEM_USED only for a successful item interaction.
+        if still_in_world && (item_result.consumes_action() || should_try_decrement) {
+            player.increment_stat(StatisticCategory::Used, i32::from(before.item.id), 1);
         }
 
         // placement events may also have moved the player
