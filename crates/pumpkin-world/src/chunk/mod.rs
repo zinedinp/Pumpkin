@@ -343,10 +343,12 @@ pub struct ChunkLight {
 impl ChunkLight {
     /// Every layer lit the same everywhere kept without its array
     /// ([`LightContainer::compact`]).
-    pub fn compact(&mut self) {
+    #[must_use]
+    pub fn compacted(mut self) -> Self {
         for layer in self.sky_light.iter_mut().chain(self.block_light.iter_mut()) {
             layer.compact();
         }
+        self
     }
 }
 
@@ -1226,7 +1228,7 @@ pub enum ChunkParsingError {
 #[derive(Error, Debug)]
 pub enum ChunkSerializingError {
     #[error("Error serializing chunk: {0}")]
-    ErrorSerializingChunk(pumpkin_nbt::Error),
+    ErrorSerializingChunk(#[from] pumpkin_nbt::Error),
     #[error("The name of biome raw ID {0} is too long for Pump")]
     BiomeNameTooLong(u8),
 }

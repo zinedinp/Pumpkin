@@ -46,6 +46,15 @@ interface java-packets {
     /// WARNING: Could not fully translate type `Vec < KnownPack < 'a > >` to WIT
     known-packs: list<inexpressible-host-type>,
   }
+  /// The body of a `minecraft:mod_list` custom payload (26.4 `ModListPayload`).
+  /// 
+  /// The mods a client reports, by identifier, each with its properties. Serverbound in
+  /// configuration and play; the vanilla client sends an empty one right after its brand. The
+  /// server only records it (`ClientDebugInfo`).
+  record mod-list-payload {
+    /// WARNING: Could not fully translate type `BTreeMap < Identifier , ModProperties >` to WIT
+    entries: inexpressible-host-type,
+  }
   /// A packet used for custom communication between the client and server.
   /// 
   /// This allows mods, plugins, or proxy
@@ -1510,7 +1519,7 @@ interface java-packets {
     old-diameter: f64,
     /// The diameter the border is moving toward.
     new-diameter: f64,
-    /// The time (in milliseconds) it will take to reach `new_diameter`.
+    /// The time (in game ticks) it will take to reach `new_diameter`.
     speed: s64,
     /// The maximum distance a player can be teleported by a portal
     /// before the border prevents the teleport.
@@ -1676,9 +1685,9 @@ interface java-packets {
     chunk-section: tuple<f64, f64, f64>,
     /// Suppress light updates (used in 1.16..=1.19.4)
     suppress-light-updates: bool,
-    /// Array of block updates: (`BlockPos`, `BlockStateId`)
+    /// Array of block updates: (`BlockPos`, `BlockStateId`), borrowed when sending.
     /// 
-    /// WARNING: Could not fully translate type `Vec < (BlockPos , BlockStateId) >` to WIT
+    /// WARNING: Could not fully translate type `Cow < 'a , [(BlockPos , BlockStateId)] >` to WIT
     updates: list<tuple<tuple<s32, s32, s32>, inexpressible-host-type>>,
   }
   record c-open-book {

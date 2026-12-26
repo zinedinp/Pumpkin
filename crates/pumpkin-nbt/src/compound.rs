@@ -264,6 +264,12 @@ impl NbtCompound {
         self.get(name).and_then(super::tag::NbtTag::extract_int)
     }
 
+    /// Returns any named numeric value as a long.
+    #[must_use]
+    pub fn get_numeric_long(&self, name: &str) -> Option<i64> {
+        self.get(name).and_then(super::tag::NbtTag::as_numeric_long)
+    }
+
     /// Returns the named long value, widening smaller integers; `None` if absent or not fitting.
     #[must_use]
     pub fn get_long(&self, name: &str) -> Option<i64> {
