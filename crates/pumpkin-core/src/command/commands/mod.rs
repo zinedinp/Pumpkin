@@ -166,6 +166,9 @@ pub fn default_dispatcher(
     me::register(&mut dispatcher, registry);
     msg::register(&mut dispatcher, registry);
     tps::register(&mut dispatcher, registry);
+    // TODO: register only on a dedicated server, as vanilla does (`CommandSelection.includeDedicated`);
+    // on an integrated server /transfer ends the host's own session with an error. The same goes for
+    // ban, ban-ip, banlist, deop, op, pardon, pardon-ip, perf, save-*, setidletimeout, stop, whitelist
     transfer::register(&mut dispatcher, registry);
     gamemode::register(&mut dispatcher, registry);
     defaultgamemode::register(&mut dispatcher, registry);

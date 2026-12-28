@@ -409,6 +409,8 @@ impl PendingConnection {
             ConnectionState::Play => {
                 self.send_packet_now(&CPlayDisconnect::new(&reason)).await;
             }
+            // TODO: send CLoginDisconnect for ConnectionState::Transfer too, as vanilla does; a refused
+            // transfer (accepts_transfers = false, server full, wrong version) closes without a reason
             _ => {}
         }
         debug!("Closing connection for {}", self.id);
