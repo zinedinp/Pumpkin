@@ -587,6 +587,16 @@ impl TemplatePool {
         &self,
         random: &mut pumpkin_util::random::RandomGenerator,
     ) -> Arc<PoolElement> {
+        // Vanilla `StructureTemplatePool.getRandomTemplate`: a pool without elements
+        // (`minecraft:empty`) gives the empty element.
+        if self.elements.is_empty() {
+            return Arc::new(PoolElement {
+                weight: 0,
+                projection: JigsawProjection::Rigid,
+                kind: PoolElementKind::Empty,
+                corner_constraint: None,
+            });
+        }
         let total_weight: u32 = self.elements.iter().map(|e| e.weight).sum();
         if total_weight == 0 {
             return Arc::clone(&self.elements[0]);
@@ -1248,6 +1258,16 @@ mod tests {
             .unwrap();
         assert_eq!(start.element.projection, JigsawProjection::TerrainMatching);
         assert_eq!(start.projection, JigsawProjection::TerrainMatching);
+    }
+
+    #[test]
+    fn a_pool_without_elements_gives_the_empty_element() {
+        let pool = TemplatePool::discover("minecraft:empty").unwrap();
+        assert!(pool.elements().is_empty());
+        let mut random = pumpkin_util::random::RandomGenerator::Xoroshiro(
+            pumpkin_util::random::xoroshiro128::Xoroshiro::from_seed(0),
+        );
+        assert!(pool.get_random_element(&mut random).is_empty());
     }
 
     #[test]
