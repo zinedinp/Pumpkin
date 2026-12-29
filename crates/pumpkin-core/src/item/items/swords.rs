@@ -1,14 +1,13 @@
 use crate::entity::player::Player;
 use crate::item::{ItemBehaviour, ItemMetadata};
 use pumpkin_data::tag;
-use pumpkin_data::tag::TagMembers;
 use pumpkin_util::GameMode;
 
 pub struct SwordItem;
 
 impl ItemMetadata for SwordItem {
     fn ids() -> Box<[u16]> {
-        tag::Item::MINECRAFT_SWORDS.members().into()
+        tag::Item::MINECRAFT_SWORDS.built_in_ids().into()
     }
 }
 

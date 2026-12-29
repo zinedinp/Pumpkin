@@ -497,7 +497,7 @@ impl BlockId {
     #[inline]
     #[must_use]
     pub fn has_tag(self, tag: Tag) -> bool {
-        crate::tag::TagMembers::holds(&tag, self.0)
+        tag.contains(self.0)
     }
 }
 

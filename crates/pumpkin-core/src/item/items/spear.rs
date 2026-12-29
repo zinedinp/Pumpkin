@@ -1,5 +1,4 @@
 use crate::entity::mob::Mob;
-use pumpkin_data::tag::TagMembers;
 use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -34,7 +33,7 @@ pub struct SpearItem;
 
 impl ItemMetadata for SpearItem {
     fn ids() -> Box<[u16]> {
-        tag::Item::MINECRAFT_SPEARS.members().into()
+        tag::Item::MINECRAFT_SPEARS.built_in_ids().into()
     }
 }
 

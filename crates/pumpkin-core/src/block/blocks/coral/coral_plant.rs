@@ -1,4 +1,3 @@
-use pumpkin_data::tag::TagMembers;
 use pumpkin_data::{
     BlockDirection, BlockId, BlockStateId, block_properties::MangroveRootsLikeProperties,
     fluid::Fluid, tag,
@@ -14,7 +13,7 @@ use crate::block::{
 pub struct CoralPlantBlock;
 impl BlockMetadata for CoralPlantBlock {
     fn ids() -> Box<[BlockId]> {
-        let alive_plants = tag::Block::MINECRAFT_CORAL_PLANTS.members();
+        let alive_plants = tag::Block::MINECRAFT_CORAL_PLANTS.built_in_ids();
         let mut plants = Vec::new();
         for alive_plant_id in alive_plants {
             let block_id = BlockId::new_or_air(*alive_plant_id);

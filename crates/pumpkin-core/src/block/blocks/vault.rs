@@ -39,8 +39,7 @@ impl BlockBehaviour for VaultBlock {
             return BlockActionResult::PassToDefaultBlockAction;
         };
 
-        vault_entity.try_insert_key(args.world, args.block, props, args.player, args.item_stack);
-
+        vault_entity.try_insert_key(args, props);
         BlockActionResult::SuccessServer
     }
 }

@@ -889,6 +889,9 @@ impl ChunkData {
             .cloned()
             .unwrap_or_default();
 
+        let mut preserved_tags = preserved_root_tags(&root_tag);
+        let generation_entities = crate::generation::entity::take(&mut preserved_tags);
+
         Ok(Self {
             section,
             heightmap: std::sync::Mutex::new(heightmaps),
@@ -900,6 +903,7 @@ impl ChunkData {
             fluid_ticks: chunk_ticks(fluid_ticks, position),
             block_entity_snapshot_revision: AtomicU64::new(0),
             pending_block_entities: std::sync::Mutex::new(block_entities),
+            generation_entities: std::sync::Arc::new(std::sync::Mutex::new(generation_entities)),
             light_engine: std::sync::Mutex::new(light_engine),
             light_populated: AtomicBool::new(light_correct),
             status,
@@ -907,7 +911,7 @@ impl ChunkData {
             inhabited_time: AtomicU64::new(root_tag.get_long("InhabitedTime").unwrap_or(0) as u64),
             custom_data: std::sync::Mutex::new(custom_data),
             sky_light_height_cache: std::sync::atomic::AtomicU32::new(0),
-            preserved_tags: std::sync::Mutex::new(preserved_root_tags(&root_tag)),
+            preserved_tags: std::sync::Mutex::new(preserved_tags),
             structure_spawn_bounds: arc_swap::ArcSwapOption::empty(),
         })
     }
@@ -976,6 +980,13 @@ impl ChunkData {
             }
         }
 
+        crate::generation::entity::store(
+            &mut root_compound,
+            self.generation_entities
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        );
         root_compound.put_int("DataVersion", WORLD_DATA_VERSION);
         root_compound.put_int("xPos", self.x);
         root_compound.put_int("zPos", self.z);
@@ -1194,10 +1205,18 @@ impl ChunkData {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         crate::lighting::SkyLightHeightMigration::persist_locked(self, &mut custom_data);
-        let preserved_tags = self
+        let mut preserved_tags = self
             .preserved_tags
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        crate::generation::entity::store(
+            &mut preserved_tags,
+            self.generation_entities
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone(),
+        );
 
         let ws = heightmap_lock
             .world_surface
@@ -1859,11 +1878,12 @@ impl ChunkData {
         } else {
             NbtCompound::default()
         };
-        let preserved_tags = if (flags & (1 << 5)) != 0 {
+        let mut preserved_tags = if (flags & (1 << 5)) != 0 {
             read_nbt(&mut buf, "preserved tags")?
         } else {
             NbtCompound::default()
         };
+        let generation_entities = crate::generation::entity::take(&mut preserved_tags);
 
         let status = if status == ChunkStatus::Empty {
             parse_nbt_to_chunk_status(&preserved_tags)
@@ -1882,6 +1902,7 @@ impl ChunkData {
             fluid_ticks: chunk_ticks(fluid_ticks, position),
             block_entity_snapshot_revision: AtomicU64::new(0),
             pending_block_entities: std::sync::Mutex::new(block_entities),
+            generation_entities: std::sync::Arc::new(std::sync::Mutex::new(generation_entities)),
             light_engine: std::sync::Mutex::new(light_engine),
             light_populated: AtomicBool::new(light_correct),
             status,
@@ -2086,6 +2107,14 @@ impl ChunkEntityData {
             z: position.y,
             data: std::sync::Mutex::new(entities),
             live: AtomicBool::new(false),
+            activation_lock: std::sync::Arc::default(),
+            activation_revision: std::sync::atomic::AtomicU64::new(0),
+            generation_pending_sync: AtomicBool::new(false),
+            applied_generation: std::sync::atomic::AtomicU64::new(
+                root_tag
+                    .get_long("PumpkinAppliedGeneration")
+                    .unwrap_or_default() as u64,
+            ),
             dirty: AtomicBool::new(upgraded),
         })
     }
@@ -2097,13 +2126,21 @@ impl ChunkEntityData {
             "Position",
             pumpkin_nbt::tag::NbtTag::IntArray(vec![self.x, self.z]),
         );
-        let entities_tag: Vec<pumpkin_nbt::tag::NbtTag> = self
+        let data = self
             .data
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let batch = self
+            .applied_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        if batch != 0 {
+            root.put_long("PumpkinAppliedGeneration", batch as i64);
+        }
+        let entities_tag: Vec<_> = data
             .iter()
             .map(|c| pumpkin_nbt::tag::NbtTag::Compound(c.clone()))
             .collect();
+        drop(data);
         root.put_list("Entities", entities_tag);
 
         let nbt = pumpkin_nbt::Nbt::from(root);
@@ -2942,6 +2979,10 @@ mod tests {
             z: 0,
             data: vec![entity].into(),
             live: false.into(),
+            activation_lock: std::sync::Arc::default(),
+            activation_revision: 0.into(),
+            generation_pending_sync: false.into(),
+            applied_generation: 0.into(),
             dirty: true.into(),
         };
         for result in [chunk.to_bytes(), chunk.to_pump_bytes(), entities.to_bytes()] {

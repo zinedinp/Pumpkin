@@ -6,7 +6,6 @@ use pumpkin_data::item_stack::ItemStack;
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_data::statistic::StatisticCategory;
 use pumpkin_data::tag;
-use pumpkin_data::tag::TagMembers;
 use pumpkin_inventory::player::player_inventory::PlayerInventory;
 use pumpkin_util::Hand;
 
@@ -18,7 +17,7 @@ impl BundleItem {
 
 impl ItemMetadata for BundleItem {
     fn ids() -> Box<[u16]> {
-        tag::Item::MINECRAFT_BUNDLES.members().into()
+        tag::Item::MINECRAFT_BUNDLES.built_in_ids().into()
     }
 }
 
@@ -85,7 +84,7 @@ impl ItemBehaviour for BundleItem {
             );
             let updated_bundle = held.clone();
 
-            player.drop_item(extracted_stack);
+            player.throw_item(extracted_stack);
             player
                 .inventory
                 .set_stack_in_hand(hand, updated_bundle.clone());

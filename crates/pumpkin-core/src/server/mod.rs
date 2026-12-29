@@ -9,6 +9,7 @@ use crate::entity::player::CustomScoreboard;
 use crate::entity::player::simulated_player::SimulatedPlayer;
 use crate::item::registry::ItemRegistry;
 use crate::net::authentication::fetch_mojang_public_keys;
+use crate::net::java::JavaClient;
 use crate::net::{ClientPlatform, DisconnectReason, EncryptionError, GameProfile, PlayerConfig};
 use crate::plugin::PluginManager;
 use crate::plugin::loader::PluginLoader;
@@ -161,6 +162,8 @@ pub struct Server {
     container_id: AtomicU32,
     pub recipe_manager: Arc<recipe::RecipeManager>,
     pub datapack_manager: Arc<crate::data::datapack::DatapackManager>,
+    /// Held while the enabled packs are loaded and sent out, or read for a joining client.
+    datapack_reload: std::sync::Mutex<()>,
     game_test_state: server_test_manager::GameTestServerState,
     game_test_driver: server_test_manager::GameTestDriver,
     pub enchantment_manager: Arc<enchantment::EnchantmentManager>,
@@ -257,6 +260,45 @@ fn worker_pool(
         .build()
         .map(Arc::new)
         .map_err(|e| WorldInfoError::IoError(std::io::Error::other(e)))
+}
+
+/// Unload events can reenter the guest that requested the unload. Poll them
+/// in the caller's task so they inherit its admission. If the caller leaves,
+/// the server finishes the same tracked future instead of restarting cleanup.
+struct PendingWorldUnload<'a> {
+    runtime: &'a tokio::runtime::Handle,
+    pending: Option<crate::plugin::BoxFuture<'static, Result<(), String>>>,
+}
+
+impl Future for PendingWorldUnload<'_> {
+    type Output = Result<(), String>;
+
+    fn poll(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Self::Output> {
+        // Never resume a completed or panicking callback on another task.
+        let Some(mut unload) = self.pending.take() else {
+            return std::task::Poll::Pending;
+        };
+        let result = unload.as_mut().poll(cx);
+        if result.is_pending() {
+            self.pending = Some(unload);
+        }
+        result
+    }
+}
+
+impl Drop for PendingWorldUnload<'_> {
+    fn drop(&mut self) {
+        if let Some(unload) = self.pending.take() {
+            self.runtime.spawn(async move {
+                if let Err(error) = unload.await {
+                    error!("Failed to complete world unload: {error}");
+                }
+            });
+        }
+    }
 }
 
 impl Server {
@@ -457,6 +499,7 @@ impl Server {
             container_id: 0.into(),
             recipe_manager: Arc::new(recipe::RecipeManager::new()),
             datapack_manager: Arc::new(crate::data::datapack::DatapackManager::new()),
+            datapack_reload: std::sync::Mutex::new(()),
             game_test_state: server_test_manager::GameTestServerState::default(),
             game_test_driver: server_test_manager::GameTestDriver::default(),
             enchantment_manager: Arc::new(enchantment::EnchantmentManager::new()),
@@ -1014,6 +1057,11 @@ impl Server {
     }
 
     pub async fn unload_world(&self, name: &str) -> Result<(), String> {
+        if pumpkin_world::region::RegionDirectory::check_can_drain().is_err() {
+            return Err(format!(
+                "Cannot unload world '{name}' from a region operation"
+            ));
+        }
         let world_to_unload = self
             .get_world_by_name(name)
             .ok_or_else(|| format!("World '{name}' not found"))?;
@@ -1033,23 +1081,59 @@ impl Server {
             ));
         }
 
+        let mut unloading = world_to_unload
+            .unloading
+            .try_lock()
+            .map_err(|_| format!("World '{name}' is already unloading"))?;
+        if *unloading {
+            return Err(format!("World '{name}' is already unloading"));
+        }
         // A live unload can be requested from inside an arena callback. Leave
         // the world usable if the final snapshot cannot be taken yet.
         world_to_unload
             .save_for_shutdown()
             .await
             .map_err(|err| format!("Cannot unload world '{name}': {err}"))?;
-        world_to_unload.close_storage().await;
+        // Closing storage retires owners permanently. Once started, finish removing
+        // the world even if the command or plugin waiting for it is cancelled.
+        let server = world_to_unload.server.upgrade().ok_or("Server stopped")?;
+        *unloading = true;
+        drop(unloading);
+        let unload = self
+            .tasks
+            .track_future(async move { server.finish_unload(world_to_unload).await });
+        PendingWorldUnload {
+            runtime: &self.runtime,
+            pending: Some(Box::pin(unload)),
+        }
+        .await
+    }
+
+    async fn finish_unload(&self, world_to_unload: Arc<World>) -> Result<(), String> {
+        let close = world_to_unload.close_storage().await;
+        // A failed region drain must keep storage reserved. Once the writers have
+        // stopped, a failed generation save must not leave a closed world registered.
+        if close.is_err()
+            && !world_to_unload
+                .level
+                .shut_down_chunk_system
+                .load(Ordering::Relaxed)
+        {
+            return close;
+        }
         world_to_unload.unload().await;
         // Unload handlers can reopen regions after shutdown flushed them.
         world_to_unload.level.flush_all_regions().await;
         if !Arc::ptr_eq(&world_to_unload.level_info, &self.level_info)
             && let Err(err) = self.save_world_spawn(&world_to_unload)
         {
-            error!("Failed to save level.dat for {name}: {err}");
+            error!(
+                "Failed to save level.dat for {}: {err}",
+                world_to_unload.level.level_folder.root_folder.display()
+            );
         }
-        // Break the Level-to-World reference after the last unload callback.
-        world_to_unload.level.world_portal.store(Arc::new(None));
+        // After the last unload callback.
+        world_to_unload.release_references();
 
         self.worlds.rcu(|w_list| {
             let mut new_list = (**w_list).clone();
@@ -1057,7 +1141,7 @@ impl Server {
             new_list
         });
 
-        Ok(())
+        close
     }
 
     pub(crate) fn save_world_spawn(&self, world: &World) -> Result<(), WorldInfoError> {
@@ -1106,19 +1190,29 @@ impl Server {
             .write_world_info(&level_data, &self.basic_config.get_world_path())
     }
 
+    // TODO: load off this thread into new state and swap it in at once, like vanilla
+    // `MinecraftServer.reloadResources`; meanwhile readers can see a half reloaded state.
     pub fn reload_datapacks(&self, server: &Arc<Self>) {
-        let enabled_packs = self.level_info.load().data_packs.enabled.clone();
-        let world_path = self.basic_config.get_world_path();
-        self.datapack_manager
-            .load_all(&world_path, &enabled_packs, &self.recipe_manager);
+        self.load_datapacks();
 
         let source = crate::command::CommandSender::Console.into_source(server);
         let _ = self
             .datapack_manager
             .execute_function(server, &source, "#minecraft:load");
+    }
+
+    /// Loads the packs enabled now and sends them out. One reload at a time, so the last one
+    /// to finish is the one for the last selection.
+    fn load_datapacks(&self) {
+        let _reloading = lock_off_worker(&self.datapack_reload);
+        let enabled_packs = self.level_info.load().data_packs.enabled.clone();
+        let world_path = self.basic_config.get_world_path();
+        self.datapack_manager
+            .load_all(&world_path, &enabled_packs, &self.recipe_manager);
+        self.broadcast_tags();
 
         let dynamic_recipes = self.recipe_manager.get_dynamic_recipes_internal();
-        for player in self.get_all_players() {
+        for player in self.player_list() {
             if let crate::net::ClientPlatform::Java(java_client) = player.client.as_ref() {
                 let sets = pumpkin_protocol::java::client::play::CUpdateRecipeSets {
                     dynamic_recipes: &dynamic_recipes,
@@ -1136,6 +1230,52 @@ impl Server {
                 if let Ok(data) = java_client.serialize_packet(&add_packet) {
                     java_client.try_enqueue_packet(data);
                 }
+            }
+        }
+    }
+
+    /// The registries and tags a client is configured with, both of the same load: the tags
+    /// name elements by their id in those registries.
+    pub(crate) fn synced_registries_and_tags(
+        &self,
+    ) -> (
+        Vec<pumpkin_data::registry::Registry>,
+        pumpkin_data::loaded_tags::Snapshot,
+    ) {
+        let _reloading = lock_off_worker(&self.datapack_reload);
+        (
+            self.datapack_manager.get_all_synced_registries(),
+            pumpkin_data::loaded_tags::snapshot(),
+        )
+    }
+
+    /// The data pack recipes a joining Bedrock client gets, with the tags of the same load.
+    pub(crate) fn bedrock_crafting_data(
+        &self,
+    ) -> Vec<pumpkin_protocol::bedrock::client::BedrockRecipe> {
+        let _reloading = lock_off_worker(&self.datapack_reload);
+        crate::net::bedrock::recipe::crafting_data(&self.recipe_manager)
+    }
+
+    /// Sends the loaded tags to a joining client, never after those of a newer load.
+    pub(crate) fn send_tags(&self, client: &JavaClient) {
+        let _reloading = lock_off_worker(&self.datapack_reload);
+        let tags = pumpkin_data::loaded_tags::snapshot();
+        client.try_send_packet(&pumpkin_protocol::java::client::play::CUpdateTagsPlay::new(
+            &tags,
+        ));
+    }
+
+    /// Sends the loaded tags to every Java player (vanilla `PlayerList.reloadResources`).
+    fn broadcast_tags(&self) {
+        let tags = pumpkin_data::loaded_tags::snapshot();
+        let packet = pumpkin_protocol::java::client::play::CUpdateTagsPlay::new(&tags);
+        let Ok(data) = JavaClient::encode_packet(&packet) else {
+            return;
+        };
+        for player in self.player_list() {
+            if let ClientPlatform::Java(java_client) = player.client.as_ref() {
+                java_client.try_enqueue_packet(data.clone());
             }
         }
     }
@@ -2317,6 +2457,14 @@ impl Server {
 
         let worlds = self.worlds.load();
         worlds.par_iter().for_each(|world| {
+            // A busy owner can defer publication until the next tick.
+            if world.level.regions().needs_maintenance()
+                && let Some(Err(err)) =
+                    futures::FutureExt::now_or_never(world.level.maintain_regions())
+                && !world.level.regions().is_closed()
+            {
+                warn!("Failed to maintain regions: {err}");
+            }
             world.tick(self);
         });
 
@@ -2487,6 +2635,26 @@ fn world_folder(name: &Path) -> PathBuf {
         }
     }
     folder
+}
+
+/// Locks `mutex`. A tokio worker that has to wait hands its other tasks to another thread.
+fn lock_off_worker<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+
+    if let Ok(guard) = mutex.try_lock() {
+        return guard;
+    }
+    let lock = || {
+        mutex
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    // The other runtimes have no thread to hand them to, and `block_in_place` panics there.
+    if Handle::try_current().is_ok_and(|h| h.runtime_flavor() == RuntimeFlavor::MultiThread) {
+        tokio::task::block_in_place(lock)
+    } else {
+        lock()
+    }
 }
 
 #[cfg(test)]
@@ -2765,6 +2933,79 @@ mod worldgen_tests {
         Ok(())
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn world_unload_inherits_guest_context_and_finishes_on_cancellation() {
+        use crate::plugin::{
+            BoxFuture, EventRoHandler,
+            api::events::{EventPriority, world::world_load::WorldUnloadEvent},
+        };
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+        use tokio::sync::Notify;
+
+        tokio::task_local! { static GUEST: (); }
+        #[derive(Default)]
+        struct Handler {
+            started: Notify,
+            resume: Notify,
+            inherited: AtomicBool,
+            finished: AtomicBool,
+        }
+        impl EventRoHandler<WorldUnloadEvent> for Handler {
+            fn handle<'a>(
+                &'a self,
+                _server: &'a Arc<super::Server>,
+                _event: &'a WorldUnloadEvent,
+            ) -> BoxFuture<'a, ()> {
+                Box::pin(async move {
+                    self.inherited
+                        .store(GUEST.try_with(|()| ()).is_ok(), Ordering::Release);
+                    self.started.notify_one();
+                    self.resume.notified().await;
+                    self.finished.store(true, Ordering::Release);
+                })
+            }
+        }
+
+        let folder = tempfile::tempdir().unwrap();
+        let server = crate::entity::ai::test_support::server(&folder)
+            .await
+            .unwrap();
+        let handler = Arc::new(Handler::default());
+        server
+            .plugin_manager
+            .register_nonblocking::<WorldUnloadEvent, _>(
+                handler.clone(),
+                EventPriority::Normal,
+                None,
+            );
+        let world = server.create_world("arena".to_owned(), super::Dimension::OVERWORLD);
+        let mut unload = Box::pin(GUEST.scope((), server.unload_world("arena")));
+        tokio::select! {
+            () = handler.started.notified() => (),
+            result = &mut unload => panic!("Unload returned before the handler ran: {result:?}"),
+            () = tokio::time::sleep(std::time::Duration::from_secs(15)) => panic!("Unload stalled"),
+        }
+        assert!(handler.inherited.load(Ordering::Acquire));
+        drop(unload);
+        let retry = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            server.unload_world("arena"),
+        )
+        .await
+        .expect("A second unload waited for the first unload handler");
+        assert!(retry.unwrap_err().contains("already unloading"));
+        handler.resume.notify_one();
+        tokio::time::timeout(std::time::Duration::from_secs(15), server.shutdown())
+            .await
+            .unwrap();
+        assert!(handler.finished.load(Ordering::Acquire));
+        assert!(server.get_world_by_name("arena").is_none());
+        assert!(world.level.world_portal.load().is_none());
+    }
+
     #[test]
     fn aliases_resolve_to_one_folder_inside_the_world_path() {
         assert_eq!(
@@ -2925,5 +3166,36 @@ mod tests {
             fs::remove_dir_all(&root).unwrap();
         }
         server.shutdown().await;
+    }
+
+    #[test]
+    fn waiting_for_a_lock_leaves_the_worker_to_other_tasks() -> std::io::Result<()> {
+        use std::sync::{Arc, Mutex, PoisonError, mpsc};
+        use std::time::Duration;
+
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .build()?;
+        let mutex = Arc::new(Mutex::new(()));
+        // Released before the runtime, which waits for its worker when it is dropped.
+        let held = mutex.lock().unwrap_or_else(PoisonError::into_inner);
+
+        let (started, waits) = mpsc::channel();
+        let waiting = mutex.clone();
+        let waiter = runtime.spawn(async move {
+            let _ = started.send(());
+            drop(super::lock_off_worker(&waiting));
+        });
+        assert!(waits.recv_timeout(Duration::from_secs(10)).is_ok());
+        let (ran, other) = mpsc::channel();
+        runtime.spawn(async move {
+            let _ = ran.send(());
+        });
+        assert!(other.recv_timeout(Duration::from_secs(10)).is_ok());
+
+        assert!(!waiter.is_finished());
+        drop(held);
+        assert!(runtime.block_on(waiter).is_ok());
+        Ok(())
     }
 }

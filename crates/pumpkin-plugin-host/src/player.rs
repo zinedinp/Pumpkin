@@ -37,10 +37,8 @@ use pumpkin_core::{
 };
 use pumpkin_data::{
     data_component_impl::EquipmentSlot as InternalEquipmentSlot,
-    effect::StatusEffect,
     item_stack::{DamageResult, ItemStack as CoreItemStack},
     potion::Effect,
-    status_effect::EffectType,
 };
 use pumpkin_inventory::{
     Clearable, Inventory as CoreInventory,
@@ -2038,12 +2036,8 @@ impl Player {
     /// Gives a status effect to the player.
     #[api(blocking)]
     pub fn add_effect(&self, effect: StatusEffectInstance) {
-        let effect_type: EffectType = effect.effect_type.into();
-        let Some(status_effect) = StatusEffect::from_name(effect_type.to_name()) else {
-            return;
-        };
         let effect = Effect {
-            effect_type: status_effect,
+            effect_type: effect.effect_type.effect(),
             duration: effect.duration as i32,
             amplifier: effect.amplifier,
             ambient: effect.ambient,
@@ -2056,10 +2050,7 @@ impl Player {
 
     /// Removes a status effect from the player.
     pub fn remove_effect(&self, effect: StatusEffectType) {
-        let effect_type: EffectType = effect.into();
-        if let Some(status_effect) = StatusEffect::from_name(effect_type.to_name()) {
-            self.0.remove_effect(status_effect);
-        }
+        self.0.remove_effect(effect.effect());
     }
 
     /// Clears all active status effects from the player.
@@ -2070,17 +2061,13 @@ impl Player {
     /// Checks if a status effect is currently applied to the player.
     #[must_use]
     pub fn has_effect(&self, effect: StatusEffectType) -> bool {
-        let effect_type: EffectType = effect.into();
-        StatusEffect::from_name(effect_type.to_name())
-            .is_some_and(|status_effect| self.0.has_effect(status_effect))
+        self.0.has_effect(effect.effect())
     }
 
     /// Returns the status effect instance applied to the player, if any.
     #[must_use]
     pub fn get_effect(&self, effect: StatusEffectType) -> Option<StatusEffectInstance> {
-        let effect_type: EffectType = effect.into();
-        let status_effect = StatusEffect::from_name(effect_type.to_name())?;
-        let active = self.0.get_effect(status_effect)?;
+        let active = self.0.get_effect(effect.effect())?;
         StatusEffectInstance::try_from(&active).ok()
     }
 
@@ -3316,7 +3303,8 @@ impl JavaPlayer {
     /// Shows a dialog to the player.
     pub async fn show_dialog(&self, dialog: Dialog) {
         let protocol_dialog = ProtocolDialog::from(dialog);
-        if let Some(server) = self.0.world().server.upgrade() {
+        let server = self.0.world().server.upgrade();
+        if let Some(server) = server {
             let mut event = DialogShowEvent::new(self.0.clone(), protocol_dialog.clone());
             event = server.plugin_manager.fire(&server, event).await;
             if event.cancelled {
@@ -3343,7 +3331,8 @@ impl JavaPlayer {
 
     /// Clears any currently shown dialog for the player.
     pub async fn clear_dialog(&self) {
-        if let Some(server) = self.0.world().server.upgrade() {
+        let server = self.0.world().server.upgrade();
+        if let Some(server) = server {
             let mut event = DialogClearEvent::new(self.0.clone());
             event = server.plugin_manager.fire(&server, event).await;
             if event.cancelled {

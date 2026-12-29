@@ -3,7 +3,7 @@
 //! `[BlockStateId::COUNT, BlockStateId::COUNT + STATE_CAP)`, items in
 //! `[ITEM_BASE, ITEM_BASE + ITEM_CAP)`.
 //!
-//! Tags added at run time are in [`tags`].
+//! What mods change in tags is in [`tags`].
 //!
 //! Only storage: whoever adds a block builds it; this module hands out the
 //! ids and finds it again. The generated lookups (`Block::from_id`,

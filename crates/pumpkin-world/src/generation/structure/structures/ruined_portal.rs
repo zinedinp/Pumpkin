@@ -1,4 +1,3 @@
-use pumpkin_data::tag::TagMembers;
 use std::sync::Arc;
 
 use pumpkin_data::{
@@ -882,7 +881,7 @@ fn make_settings(
         })
         .add_processor(StructureProcessor::ProtectedBlocks(
             crate::generation::structure::template::processor::BlockTagFilter::Static(
-                pumpkin_data::tag::Block::MINECRAFT_FEATURES_CANNOT_REPLACE.members(),
+                &pumpkin_data::tag::Block::MINECRAFT_FEATURES_CANNOT_REPLACE,
             ),
         ))
         .add_processor(StructureProcessor::LavaSubmergedBlock);

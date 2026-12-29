@@ -385,8 +385,9 @@ async fn echoes(host: &WasmModHost, server: &Arc<Server>, id: &str) {
 #[test]
 fn a_mod_block_tag_reaches_the_lookups_and_the_tags_packet() {
     use pumpkin_data::Block;
+    use pumpkin_data::loaded_tags;
     use pumpkin_data::packet::CURRENT_MC_VERSION;
-    use pumpkin_data::tag::{self, RegistryKey, Taggable};
+    use pumpkin_data::tag::{self, Taggable};
     use pumpkin_mod::registry::{BlockSpec, register_block};
     use pumpkin_protocol::ClientPacket;
     use pumpkin_protocol::java::client::config::CUpdateTags;
@@ -407,21 +408,27 @@ fn a_mod_block_tag_reaches_the_lookups_and_the_tags_packet() {
     assert!(!block.has_tag(&tag::Block::MINECRAFT_MINEABLE_AXE));
     assert!(!Block::STONE.has_tag(&tag::Block::MINECRAFT_MINEABLE_AXE));
 
+    // A data pack load, as on `/reload`, keeps what mods added.
+    loaded_tags::load(std::collections::HashMap::new());
+    assert!(block.has_tag(&tag::Block::MINECRAFT_MINEABLE_PICKAXE));
+
     let mut data = Vec::new();
-    CUpdateTags::new(&[RegistryKey::Block])
+    CUpdateTags::new(&loaded_tags::snapshot())
         .write_packet_data(&mut data, &CURRENT_MC_VERSION)
         .expect("the packet writes");
     let mut read = data.as_slice();
-    assert_eq!(read.get_var_int().expect("a registry count").0, 1);
-    assert_eq!(&*read.get_str().expect("a registry"), "minecraft:block");
-    let count = read.get_var_int().expect("a tag count").0;
     let mut tags = Vec::new();
-    for _ in 0..count {
-        let name = read.get_str().expect("a tag name");
-        let ids = (0..read.get_var_int().expect("an id count").0)
-            .map(|_| read.get_var_int().expect("an id").0)
-            .collect::<Vec<_>>();
-        tags.push((name, ids));
+    for _ in 0..read.get_var_int().expect("a registry count").0 {
+        let of_blocks = &*read.get_str().expect("a registry") == "minecraft:block";
+        for _ in 0..read.get_var_int().expect("a tag count").0 {
+            let name = read.get_str().expect("a tag name");
+            let ids = (0..read.get_var_int().expect("an id count").0)
+                .map(|_| read.get_var_int().expect("an id").0)
+                .collect::<Vec<_>>();
+            if of_blocks {
+                tags.push((name, ids));
+            }
+        }
     }
     assert!(read.is_empty(), "nothing after the tags");
     let members = |name: &str| {

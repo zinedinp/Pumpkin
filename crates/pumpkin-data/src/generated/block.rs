@@ -466879,7 +466879,9 @@ impl Block {
             },
         ],
         flammable: None,
-        experience: None,
+        experience: Some(Experience {
+            experience: IntProvider::Constant(5i32),
+        }),
         loot_table: Some("minecraft:blocks/sculk_sensor"),
         instrument: NoteblockInstrument::Harp,
         piston_behavior: PistonBehavior::Normal,
@@ -466922,7 +466924,9 @@ impl Block {
             },
         ],
         flammable: None,
-        experience: None,
+        experience: Some(Experience {
+            experience: IntProvider::Constant(5i32),
+        }),
         loot_table: Some("minecraft:blocks/calibrated_sculk_sensor"),
         instrument: NoteblockInstrument::Harp,
         piston_behavior: PistonBehavior::Normal,
@@ -467030,7 +467034,9 @@ impl Block {
             values: BLOOM_VALUES,
         }],
         flammable: None,
-        experience: None,
+        experience: Some(Experience {
+            experience: IntProvider::Constant(5i32),
+        }),
         loot_table: Some("minecraft:blocks/sculk_catalyst"),
         instrument: NoteblockInstrument::Harp,
         piston_behavior: PistonBehavior::Normal,
@@ -467068,7 +467074,9 @@ impl Block {
             },
         ],
         flammable: None,
-        experience: None,
+        experience: Some(Experience {
+            experience: IntProvider::Constant(5i32),
+        }),
         loot_table: Some("minecraft:blocks/sculk_shrieker"),
         instrument: NoteblockInstrument::Harp,
         piston_behavior: PistonBehavior::Normal,

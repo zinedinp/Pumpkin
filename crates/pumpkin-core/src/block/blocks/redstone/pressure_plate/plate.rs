@@ -1,5 +1,4 @@
 use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::TagMembers;
 use pumpkin_data::tag::Taggable;
 use pumpkin_data::{
     Block, BlockDirection, BlockId, BlockState, BlockStateId,
@@ -27,8 +26,8 @@ type PressurePlateProps = pumpkin_data::block_properties::StonePressurePlateLike
 impl BlockMetadata for PressurePlateBlock {
     fn ids() -> Box<[BlockId]> {
         let mut combined = Vec::new();
-        combined.extend_from_slice(tag::Block::MINECRAFT_WOODEN_PRESSURE_PLATES.members());
-        combined.extend_from_slice(tag::Block::MINECRAFT_STONE_PRESSURE_PLATES.members());
+        combined.extend_from_slice(tag::Block::MINECRAFT_WOODEN_PRESSURE_PLATES.built_in_ids());
+        combined.extend_from_slice(tag::Block::MINECRAFT_STONE_PRESSURE_PLATES.built_in_ids());
         combined.iter().map(|v| BlockId::new_or_air(*v)).collect()
     }
 }
@@ -43,7 +42,7 @@ impl BlockBehaviour for PressurePlateBlock {
         let output = self.get_redstone_output(args.block, state.id);
         if output > 0 {
             let (block, state) = args.world.get_block_and_state(args.position);
-            Self.update_plate_state(args.world, args.position, block, state, output);
+            Self.update_plate_state(args.world, args.position, block, state, output, None);
         }
     }
 
@@ -128,7 +127,7 @@ impl PressurePlate for PressurePlateBlock {
                 Sound::BlockNetherWoodPressurePlateClickOn,
                 Sound::BlockNetherWoodPressurePlateClickOff,
             )
-        } else if block.has_tag(&tag::Block::MINECRAFT_WOODEN_PRESSURE_PLATES) {
+        } else if block.has_built_in_tag(&tag::Block::MINECRAFT_WOODEN_PRESSURE_PLATES) {
             (
                 Sound::BlockWoodenPressurePlateClickOn,
                 Sound::BlockWoodenPressurePlateClickOff,

@@ -2,7 +2,6 @@ mod building;
 mod graph;
 mod rooms;
 
-use pumpkin_data::tag::TagMembers;
 use std::sync::{Arc, Mutex};
 
 use pumpkin_data::{Block, BlockState};
@@ -54,7 +53,7 @@ pub(crate) fn has_valid_biomes(
     let start_x = get_center_x(chunk_x);
     let start_z = get_center_z(chunk_z);
     let start_biomes =
-        pumpkin_data::tag::WorldgenBiome::MINECRAFT_HAS_STRUCTURE_OCEAN_MONUMENT.members();
+        pumpkin_data::tag::WorldgenBiome::MINECRAFT_HAS_STRUCTURE_OCEAN_MONUMENT.ids();
     if !start_biomes.contains(
         &(biome_supplier
             .biome(
@@ -77,7 +76,7 @@ pub(crate) fn has_valid_biomes(
     let min_z = biome_coords::from_block(center_z - 29);
     let max_z = biome_coords::from_block(center_z + 29);
     let allowed =
-        pumpkin_data::tag::WorldgenBiome::MINECRAFT_REQUIRED_OCEAN_MONUMENT_SURROUNDING.members();
+        pumpkin_data::tag::WorldgenBiome::MINECRAFT_REQUIRED_OCEAN_MONUMENT_SURROUNDING.ids();
 
     (min_x..=max_x).all(|x| {
         (min_z..=max_z).all(|z| {

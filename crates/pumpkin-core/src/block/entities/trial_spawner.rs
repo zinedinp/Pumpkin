@@ -51,23 +51,22 @@ impl TrialSpawnerFlameParticle {
     }
 }
 
-/// Player detector strategies for the trial spawner.
+/// Player detector strategies for trial spawners and vaults.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum PlayerDetector {
     #[default]
     NoCreativePlayers,
-    /// `PlayerDetector.INCLUDING_CREATIVE_PLAYERS`, the vault's detector.
     IncludingCreativePlayers,
     Sheep,
 }
 
 impl PlayerDetector {
     #[must_use]
-    pub fn detect(&self, world: &World, spawner_pos: BlockPos, range: f64) -> Vec<Uuid> {
-        self.detect_players(world, spawner_pos, range, false)
+    pub fn detect(&self, world: &World, spawner_pos: BlockPos, range: i32) -> Vec<Uuid> {
+        self.detect_players(world, spawner_pos, f64::from(range), false)
     }
 
-    fn detect_players(
+    pub(super) fn detect_players(
         self,
         world: &World,
         spawner_pos: BlockPos,
@@ -81,34 +80,20 @@ impl PlayerDetector {
         };
 
         match self {
-            Self::NoCreativePlayers => {
+            Self::NoCreativePlayers | Self::IncludingCreativePlayers => {
                 let players = world.players.load();
                 players
                     .iter()
                     .filter_map(|player| {
                         let mode = player.gamemode.load();
-                        if mode == pumpkin_util::GameMode::Creative
-                            || mode == pumpkin_util::GameMode::Spectator
+                        if mode == pumpkin_util::GameMode::Spectator
+                            || (self == Self::NoCreativePlayers
+                                && mode == pumpkin_util::GameMode::Creative)
                         {
                             return None;
                         }
                         let ent = player.get_entity();
                         let pos = ent.block_pos.load().to_f64();
-                        (pos.squared_distance_to_vec(&spawner_pos.to_f64()) < max_dist_sq
-                            && can_see_spawner(player.eye_position()))
-                        .then_some(player.gameprofile.id)
-                    })
-                    .collect()
-            }
-            Self::IncludingCreativePlayers => {
-                let players = world.players.load();
-                players
-                    .iter()
-                    .filter_map(|player| {
-                        if player.gamemode.load() == pumpkin_util::GameMode::Spectator {
-                            return None;
-                        }
-                        let pos = player.get_entity().block_pos.load().to_f64();
                         (pos.squared_distance_to_vec(&spawner_pos.to_f64()) < max_dist_sq
                             && can_see_spawner(player.eye_position()))
                         .then_some(player.gameprofile.id)
@@ -871,8 +856,7 @@ impl TrialSpawner {
         let detected = if self.data.registered_players.is_empty() {
             visible_players
         } else {
-            self.player_detector
-                .detect(world, spawner_pos, f64::from(range))
+            self.player_detector.detect(world, spawner_pos, range)
         };
         let previous_count = self.data.registered_players.len();
         for uuid in detected {
