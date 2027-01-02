@@ -2,12 +2,10 @@
 //! If it dies or moves again before that chunk activates, its old record
 //! must disappear before the chunk can spawn it again.
 
-use super::{
-    World, entity_records, merge_entity_records, saved_chunk_pos, saving_vehicle,
-    store_entity_records,
-};
+use super::World;
 use crate::entity::{EntityBase, r#type::self_and_passengers};
 use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use pumpkin_util::math::vector2::Vector2;
 use pumpkin_world::{
     chunk::io::Dirtiable,
     chunk_system::ChunkPos,
@@ -16,7 +14,7 @@ use pumpkin_world::{
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::{
     collections::hash_map::Entry,
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Mutex, Weak, atomic::Ordering},
 };
 use tokio::sync::OwnedMutexGuard;
 use uuid::Uuid;
@@ -694,5 +692,71 @@ impl World {
             ));
         }
         Ok(true)
+    }
+}
+
+pub(in crate::world) fn saving_vehicle(entity: &dyn EntityBase) -> Option<Arc<dyn EntityBase>> {
+    entity
+        .get_entity()
+        .get_vehicle()
+        .filter(|vehicle| vehicle.get_player().is_none() && !vehicle.get_entity().is_removed())
+}
+
+fn is_saved_as_passenger(entity: &dyn EntityBase) -> bool {
+    saving_vehicle(entity).is_some()
+}
+
+pub(in crate::world) fn saved_chunk_pos(entity: &dyn EntityBase) -> Vector2<i32> {
+    saving_vehicle(entity).map_or_else(
+        || entity.get_entity().chunk_pos.load(),
+        |vehicle| saved_chunk_pos(vehicle.as_ref()),
+    )
+}
+
+pub(in crate::world) fn entity_records<'a>(
+    entities: impl Iterator<Item = (ChunkPos, &'a Arc<dyn EntityBase>)>,
+) -> FxHashMap<ChunkPos, Vec<NbtCompound>> {
+    let mut groups = FxHashMap::<_, Vec<_>>::default();
+    for (pos, entity) in entities {
+        if entity.get_entity().is_removed() || is_saved_as_passenger(entity.as_ref()) {
+            continue;
+        }
+        let mut nbt = NbtCompound::new();
+        entity.write_nbt(&mut nbt);
+        groups.entry(pos).or_default().push(nbt);
+    }
+    groups
+}
+
+pub(in crate::world) fn store_entity_records(chunk: &SyncEntityChunk, records: Vec<NbtCompound>) {
+    let live = chunk.live.load(Ordering::Acquire);
+    if !live && records.is_empty() {
+        return;
+    }
+    let mut data = chunk
+        .data
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    merge_entity_records(&mut data, live, records);
+    chunk.mark_dirty(true);
+}
+
+/// A live chunk's records were already spawned, so `fresh` replaces them. Otherwise the
+/// records are the only copy of unspawned entities, so they stay and are only replaced by UUID.
+pub(in crate::world) fn merge_entity_records(
+    data: &mut Vec<NbtCompound>,
+    live: bool,
+    fresh: Vec<NbtCompound>,
+) {
+    if live {
+        *data = fresh;
+        return;
+    }
+
+    for record in fresh {
+        if let Some(uuid) = record.get_uuid("UUID") {
+            data.retain(|existing| existing.get_uuid("UUID") != Some(uuid));
+        }
+        data.push(record);
     }
 }

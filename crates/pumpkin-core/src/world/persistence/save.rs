@@ -2,8 +2,9 @@
 //!
 //! Vanilla `ServerLevel.save`.
 
+use crate::world::World;
 use crate::world::end::dragon_fight;
-use crate::world::{World, saved_chunk_pos};
+use crate::world::entity_persistence::saved_chunk_pos;
 use pumpkin_data::dimension::Dimension;
 use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::math::vector2::Vector2;

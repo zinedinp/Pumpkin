@@ -2,6 +2,7 @@
 
 mod access;
 mod block_events;
+pub mod block_placer;
 pub(super) mod breaking;
 mod client_sync;
 pub(super) mod set;

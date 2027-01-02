@@ -170,9 +170,9 @@ use pumpkin_world::chunk::io::Dirtiable;
 use uuid::Uuid;
 
 use super::{
-    NaturalSpawnChunkCache, bedrock_chest_block_actor,
-    blocks::breaking::bedrock_block_breaking_rate, merge_entity_records, natural_spawn_chunk_count,
-    spawn_list_for_tick,
+    NaturalSpawnChunkCache, block_entities::bedrock::bedrock_chest_block_actor,
+    blocks::breaking::bedrock_block_breaking_rate, entity_persistence::merge_entity_records,
+    spawn_list_for_tick, spawner::spawn_chunks::natural_spawn_chunk_count,
 };
 
 use crate::{
@@ -2042,7 +2042,10 @@ async fn saved_moving_blocks_resume_in_the_block_ticking_ring()
     let pos = BlockPos::new(24, 64, 8);
     let chunk = ChunkData::empty_sync(1, 0);
     let mut nbt = NbtCompound::new();
-    nbt.put_string("id", crate::world::PistonBlockEntity::ID.to_string());
+    nbt.put_string(
+        "id",
+        crate::block::entities::piston::PistonBlockEntity::ID.to_string(),
+    );
     nbt.put_int("x", pos.0.x);
     nbt.put_int("y", pos.0.y);
     nbt.put_int("z", pos.0.z);
@@ -2097,7 +2100,7 @@ async fn saved_moving_blocks_resume_in_the_block_ticking_ring()
 #[tokio::test]
 async fn moving_block_keeps_its_entity_when_the_chunk_unloads()
 -> Result<(), Box<dyn std::error::Error>> {
-    use crate::world::PistonBlockEntity;
+    use crate::block::entities::piston::PistonBlockEntity;
     use pumpkin_data::BlockDirection;
     use pumpkin_world::{chunk::ChunkData, world::BlockFlags};
 
