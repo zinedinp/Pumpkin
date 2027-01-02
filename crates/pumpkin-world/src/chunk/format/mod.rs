@@ -817,6 +817,7 @@ impl ChunkData {
         let section = ChunkSections {
             count: block_palettes.len(),
             block_sections: RwLock::new(block_palettes.into_boxed_slice()),
+            block_revision: AtomicU64::new(0),
             random_tick_sections: RwLock::new(random_tick_sections),
             randomly_ticking_mask: crate::chunk::RandomTickMask::from_bits(randomly_ticking_mask),
             biome_sections: RwLock::new(biome_palettes.into_boxed_slice()),
@@ -902,6 +903,7 @@ impl ChunkData {
             block_ticks: chunk_ticks(block_ticks, position),
             fluid_ticks: chunk_ticks(fluid_ticks, position),
             block_entity_snapshot_revision: AtomicU64::new(0),
+            block_entity_saves_in_flight: std::sync::atomic::AtomicUsize::new(0),
             pending_block_entities: std::sync::Mutex::new(block_entities),
             generation_entities: std::sync::Arc::new(std::sync::Mutex::new(generation_entities)),
             light_engine: std::sync::Mutex::new(light_engine),
@@ -1693,6 +1695,7 @@ impl ChunkData {
         let section = ChunkSections {
             count: block_palettes.len(),
             block_sections: RwLock::new(block_palettes.into_boxed_slice()),
+            block_revision: AtomicU64::new(0),
             random_tick_sections: RwLock::new(random_tick_sections),
             randomly_ticking_mask: crate::chunk::RandomTickMask::from_bits(randomly_ticking_mask),
             biome_sections: RwLock::new(biome_palettes.into_boxed_slice()),
@@ -1901,6 +1904,7 @@ impl ChunkData {
             block_ticks: chunk_ticks(block_ticks, position),
             fluid_ticks: chunk_ticks(fluid_ticks, position),
             block_entity_snapshot_revision: AtomicU64::new(0),
+            block_entity_saves_in_flight: std::sync::atomic::AtomicUsize::new(0),
             pending_block_entities: std::sync::Mutex::new(block_entities),
             generation_entities: std::sync::Arc::new(std::sync::Mutex::new(generation_entities)),
             light_engine: std::sync::Mutex::new(light_engine),

@@ -11,6 +11,7 @@ impl JavaClient {
         player: &Arc<Player>,
         packet: &SMoveVehicle,
         server: &Server,
+        regions: &mut crate::world::PacketRegions<'_>,
     ) {
         // A movement packet was received this tick — tracked for SClientTickEnd zeroing.
         self.received_movement_this_tick
@@ -60,14 +61,14 @@ impl JavaClient {
             return;
         };
 
-        let last_pos = entity.pos.load();
-        let pos = Vector3::new(
-            Player::clamp_horizontal(packet.x),
-            Player::clamp_vertical(packet.y),
-            Player::clamp_horizontal(packet.z),
-        );
+        let pos = Player::clamp_client_position(Vector3::new(packet.x, packet.y, packet.z));
         let vehicle_entity = vehicle.get_entity();
         let old_pos = vehicle_entity.pos.load();
+        // Before anything changes: the packet runs again once its region is there.
+        if !regions.block(BlockPos::floored_v(pos)) {
+            return;
+        }
+        let last_pos = entity.pos.load();
         // "Moved too quickly" runs in `move_check` below (`MovedTooQuickly`).
         let old_y = old_pos.y;
         // Vanilla's `absSnapTo` keeps the client's rotation even for a refused move.

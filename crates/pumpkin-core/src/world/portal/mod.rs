@@ -11,6 +11,7 @@ use super::World;
 pub mod end;
 pub mod nether;
 pub mod poi;
+pub(super) mod teleport_queue;
 
 pub use nether::{NetherPortal, PortalSearchResult};
 pub use poi::PortalPoiStorage;
@@ -258,6 +259,7 @@ impl PortalType {
     }
 }
 
+#[derive(Clone)]
 pub struct TeleportTransition {
     pub new_world: Arc<World>,
     pub position: Vector3<f64>,

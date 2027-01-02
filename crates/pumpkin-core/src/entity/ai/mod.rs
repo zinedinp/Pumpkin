@@ -35,7 +35,11 @@ pub(crate) mod test_support {
     pub async fn regional_server(
         folder: &tempfile::TempDir,
     ) -> Result<Arc<Server>, pumpkin_world::world_info::WorldInfoError> {
-        server_with(folder, |config| config.world.region_tick_scheduler = true).await
+        let server =
+            server_with(folder, |config| config.world.region_tick_scheduler = true).await?;
+        // These tests cross regions in one packet, which vanilla's checks reject.
+        server.move_checks.store(Arc::default());
+        Ok(server)
     }
 
     /// [`server`] with `configure` applied to the advanced config.

@@ -9,8 +9,8 @@ use crate::{
 use pumpkin_data::sound::{Sound, SoundCategory};
 use pumpkin_protocol::codec::data_component::data_to_proto_sound;
 use pumpkin_protocol::{
-    ClientPacket, IdOr, bedrock::client::level_sound_event::CLevelSoundEvent,
-    codec::var_int::VarInt, java::client::play::CSoundEffect,
+    IdOr, bedrock::client::level_sound_event::CLevelSoundEvent, codec::var_int::VarInt,
+    java::client::play::CSoundEffect,
 };
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
 use pumpkin_util::random::RandomImpl;
@@ -51,7 +51,7 @@ impl World {
             pitch,
             seed,
         );
-        self.broadcast_sound(&packet, position, sound_range(sound, volume), None);
+        self.broadcast_sound_in_range(&packet, position, sound_range(sound, volume), None);
     }
 
     /// `Level.playSound(except, …)` for a sound event: everyone in range but `except`.
@@ -75,7 +75,7 @@ impl World {
             pitch,
             seed,
         );
-        self.broadcast_sound(&packet, position, sound_range(sound, volume), except);
+        self.broadcast_sound_in_range(&packet, position, sound_range(sound, volume), except);
     }
 
     pub fn play_sound_event_expect(
@@ -96,7 +96,7 @@ impl World {
             1.0,
             seed,
         );
-        self.broadcast_sound(
+        self.broadcast_sound_in_range(
             &packet,
             position,
             sound_range(sound, 1.0),
@@ -136,7 +136,7 @@ impl World {
             pitch,
             seed,
         );
-        self.broadcast_sound(&packet, position, variable_range(volume), None);
+        self.broadcast_sound_in_range(&packet, position, variable_range(volume), None);
     }
 
     /// Plays a Bedrock level sound for players close enough to hear it.
@@ -177,15 +177,23 @@ impl World {
             fire_at_position: None,
         };
         let chunk_pos = BlockPos::floored_v(*position).chunk_position();
-
-        for player in self.players.load().iter() {
-            if is_within_chebyshev_distance(chunk_pos, player.get_entity().chunk_pos.load(), 1)
-                && let ClientPlatform::Bedrock(client) = player.client.as_ref()
-                && let Ok(data) = client.serialize_packet(&packet)
-            {
-                client.try_enqueue_packet(data);
-            }
-        }
+        let pad = 32.0;
+        let players = self.players.load_full();
+        self.entity_index.for_each_player_in_xz(
+            &players,
+            position.x - pad,
+            position.x + pad,
+            position.z - pad,
+            position.z + pad,
+            |player| {
+                if is_within_chebyshev_distance(chunk_pos, player.get_entity().chunk_pos.load(), 1)
+                    && let ClientPlatform::Bedrock(client) = player.client.as_ref()
+                    && let Ok(data) = client.serialize_packet(&packet)
+                {
+                    client.try_enqueue_packet(data);
+                }
+            },
+        );
     }
 
     pub fn play_sound_expect(
@@ -210,6 +218,37 @@ impl World {
         self.play_sound_raw_with_seed(sound_id, category, position, volume, pitch, seed);
     }
 
+    /// `PlayerList.broadcast`: the players within `range` blocks of `position`,
+    /// but `except`.
+    fn broadcast_sound_in_range(
+        &self,
+        packet: &CSoundEffect,
+        position: &Vector3<f64>,
+        range: f64,
+        except: Option<uuid::Uuid>,
+    ) {
+        // The index places players by chunk.
+        let pad = range + 16.0;
+        let players = self.players.load_full();
+        let mut recipients = Vec::new();
+        self.entity_index.for_each_player_in_xz(
+            &players,
+            position.x - pad,
+            position.x + pad,
+            position.z - pad,
+            position.z + pad,
+            |p| {
+                if except != Some(p.gameprofile.id)
+                    && p.get_entity().pos.load().squared_distance_to_vec(position) < range * range
+                {
+                    recipients.push(p.clone());
+                }
+            },
+        );
+
+        Self::broadcast_java_players(packet, recipients.iter());
+    }
+
     pub fn play_sound_raw_with_seed(
         &self,
         sound_id: u16,
@@ -220,7 +259,7 @@ impl World {
         seed: i64,
     ) {
         let packet = CSoundEffect::new(IdOr::Id(sound_id), category, position, volume, pitch, seed);
-        self.broadcast_sound(&packet, position, variable_range(volume), None);
+        self.broadcast_sound_in_range(&packet, position, variable_range(volume), None);
     }
 
     pub fn play_sound_raw_expect(
@@ -234,29 +273,12 @@ impl World {
     ) {
         let seed = rand::rng().random::<i64>();
         let packet = CSoundEffect::new(IdOr::Id(sound_id), category, position, volume, pitch, seed);
-        self.broadcast_sound(
+        self.broadcast_sound_in_range(
             &packet,
             position,
             variable_range(volume),
             Some(player.gameprofile.id),
         );
-    }
-
-    /// `PlayerList.broadcast`: the players within `range` blocks of `position`,
-    /// but `except`.
-    pub(crate) fn broadcast_sound<P: ClientPacket>(
-        &self,
-        packet: &P,
-        position: &Vector3<f64>,
-        range: f64,
-        except: Option<uuid::Uuid>,
-    ) {
-        let players = self.players.load();
-        let recipients = players.iter().filter(|p| {
-            except != Some(p.gameprofile.id)
-                && p.get_entity().pos.load().squared_distance_to_vec(position) < range * range
-        });
-        Self::broadcast_java_players(packet, recipients);
     }
 
     pub(crate) fn play_block_toggle_sound(&self, sound: Sound, position: BlockPos) {

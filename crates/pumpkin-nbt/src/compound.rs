@@ -75,7 +75,7 @@ impl NbtCompound {
         }
 
         loop {
-            let tag_id = reader.get_u8()?;
+            let tag_id = reader.get_compound_tag_id()?;
             if tag_id == END_ID {
                 break;
             }
@@ -106,7 +106,7 @@ impl NbtCompound {
         let mut compound = Self::new();
 
         loop {
-            let tag_id = reader.get_u8()?;
+            let tag_id = reader.get_compound_tag_id()?;
             if tag_id == END_ID {
                 break;
             }

@@ -1,4 +1,5 @@
 use super::BlockEntity;
+use crate::block::entities::BlockEntityChanges;
 use crate::{
     block::blocks::redstone::sculk_sensor::SculkSensorBlock,
     entity::EntityBase,
@@ -15,7 +16,7 @@ use pumpkin_nbt::compound::NbtCompound;
 use pumpkin_util::math::{position::BlockPos, vector3::Vector3};
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, AtomicI32, Ordering},
+    atomic::{AtomicI32, Ordering},
 };
 
 pub type SculkSensorBlockEntity = Sensor<false>;
@@ -24,7 +25,7 @@ pub struct Sensor<const CALIBRATED: bool> {
     pub position: BlockPos,
     pub(crate) last_vibration_frequency: AtomicI32,
     vibration: Mutex<VibrationData>,
-    dirty: AtomicBool,
+    changes: BlockEntityChanges,
 }
 
 impl<const CALIBRATED: bool> Sensor<CALIBRATED> {
@@ -41,7 +42,7 @@ impl<const CALIBRATED: bool> Sensor<CALIBRATED> {
             position,
             last_vibration_frequency: AtomicI32::new(0),
             vibration: Mutex::default(),
-            dirty: AtomicBool::new(false),
+            changes: BlockEntityChanges::new(),
         }
     }
 
@@ -97,7 +98,7 @@ impl<const CALIBRATED: bool> Sensor<CALIBRATED> {
             return false;
         }
         data.offer(info, time);
-        self.dirty.store(true, Ordering::Relaxed);
+        self.changes.mark_unsaved();
         true
     }
 }
@@ -146,11 +147,8 @@ impl<const CALIBRATED: bool> BlockEntity for Sensor<CALIBRATED> {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
-    fn is_dirty(&self) -> bool {
-        self.dirty.load(Ordering::Relaxed)
-    }
-    fn clear_dirty(&self) {
-        self.dirty.store(false, Ordering::Relaxed);
+    fn changes(&self) -> Option<&BlockEntityChanges> {
+        Some(&self.changes)
     }
     fn from_nbt(nbt: &NbtCompound, position: BlockPos) -> Self {
         let mut vibration = nbt
@@ -201,7 +199,7 @@ impl<const CALIBRATED: bool> BlockEntity for Sensor<CALIBRATED> {
             world,
             self.position,
             &self.vibration,
-            &self.dirty,
+            &self.changes,
             |event| {
                 // A saved listener can be moved far from its original source.
                 let distance = (self.position.to_f64() - BlockPos::floored_v(event.pos).to_f64())
@@ -232,6 +230,7 @@ mod tests {
     };
     use crate::world::vibration::last_damaging_entity;
     use pumpkin_data::{damage::DamageType, entity::EntityType};
+    use std::sync::atomic::AtomicBool;
 
     use crate::{
         block::{BlockBehaviour, GetComparatorOutputArgs},
@@ -510,7 +509,7 @@ mod tests {
                 let saved = world.get_block_entity_nbt(&pos).ok_or("missing sensor")?;
                 assert_eq!(selected_event(&saved).is_some(), heard);
             }
-            world.tick(&server);
+            world.tick(&server).await?;
             let state = world.get_block_state_id(&pos);
             let phase = if block.id == BlockId::SCULK_SENSOR {
                 SculkSensorLikeProperties::from_state_id(state).sculk_sensor_phase
@@ -558,7 +557,7 @@ mod tests {
             false,
         );
         for _ in 0..28 {
-            world.tick(&server);
+            world.tick(&server).await?;
         }
         for pos in [first, second] {
             let saved = world.get_block_entity_nbt(&pos).ok_or("missing sensor")?;
@@ -570,14 +569,14 @@ mod tests {
         }
         assert!(!shrieking());
         for _ in 0..32 {
-            world.tick(&server);
+            world.tick(&server).await?;
         }
         player
             .inventory()
             .set_held_item(ItemStack::new(2, &Item::STONE));
         player.drop_held_item(false);
         for _ in 0..28 {
-            world.tick(&server);
+            world.tick(&server).await?;
         }
         assert!(shrieking());
         world.level.shutdown().await;
@@ -628,7 +627,7 @@ mod tests {
         assert!(world.get_live_block_entity(&sensor).is_some());
         let start = world.get_world_age();
         for elapsed in 1..=44 {
-            world.tick(&server);
+            world.tick(&server).await?;
             assert_eq!(world.get_world_age(), start + elapsed);
             if matches!(elapsed, 1 | 6 | 40) {
                 world
@@ -710,7 +709,7 @@ mod tests {
         world.add_block_entity(Arc::new(Sensor::<true>::from_nbt(&saved, pos)));
         let start = world.get_world_age();
         for elapsed in 1..=22 {
-            world.tick(&server);
+            world.tick(&server).await?;
             assert_eq!(world.get_world_age(), start + elapsed);
             if elapsed == 1 {
                 let detector = &Block::DAYLIGHT_DETECTOR;
@@ -826,7 +825,7 @@ mod tests {
         assert!(world.get_entity_by_uuid(id).is_none());
         let start = world.get_world_age();
         for elapsed in 1..=5 {
-            world.tick(&server);
+            world.tick(&server).await?;
             assert_eq!(world.get_world_age(), start + elapsed);
             if elapsed == 2 {
                 let saved = world
@@ -1095,7 +1094,7 @@ mod tests {
         assert!(painting.get_entity().is_removed());
         let start = world.get_world_age();
         for elapsed in 1..=5 {
-            world.tick(&server);
+            world.tick(&server).await?;
             assert_eq!(world.get_world_age(), start + elapsed);
             if elapsed == 2 {
                 let saved = world
@@ -1194,7 +1193,7 @@ mod tests {
         world.set_block_state(&pos, block.default_state.id, BlockFlags::NOTIFY_ALL);
         player.get_entity().set_pos(Vector3::new(4.5, 64.5, 4.5));
         world.emit_game_event(GameEvent::BlockPlace.name(), Vector3::new(6.5, 64.5, 4.5));
-        world.tick(&server);
+        world.tick(&server).await?;
         SculkSensorBlock.on_entity_step(crate::block::OnEntityStepArgs {
             world: &world,
             position: &pos,
@@ -1257,7 +1256,7 @@ mod tests {
         world.level.loaded_chunks.insert(adjacent, chunk);
         sensor.tick(&world);
         assert_eq!(sensor.last_vibration_frequency.load(Ordering::Relaxed), 13);
-        world.tick(&server);
+        world.tick(&server).await?;
         let data = world
             .get_block_entity_nbt(&pos)
             .ok_or("missing active sensor")?;
@@ -1415,25 +1414,25 @@ mod tests {
         assert_eq!(state().sculk_sensor_phase, SculkSensorPhase::Inactive);
         let step = || world.emit_game_event(GameEvent::Step.name(), Vector3::new(5.5, 64.5, 4.5));
         step();
-        world.tick(&server);
+        world.tick(&server).await?;
         assert!(state().waterlogged);
         assert_eq!(observer.clicks.load(Ordering::Relaxed), 1);
         for _ in 0..30 {
-            world.tick(&server);
+            world.tick(&server).await?;
         }
         assert_eq!(state().sculk_sensor_phase, SculkSensorPhase::Cooldown);
         assert!(!state().waterlogged);
         for _ in 0..10 {
-            world.tick(&server);
+            world.tick(&server).await?;
         }
         assert_eq!(state().sculk_sensor_phase, SculkSensorPhase::Inactive);
         observer.replace.store(true, Ordering::Relaxed);
         step();
-        world.tick(&server);
+        world.tick(&server).await?;
         assert!(!observer.replace.load(Ordering::Relaxed));
         assert_eq!(observer.clicks.load(Ordering::Relaxed), 1);
         for _ in 0..40 {
-            world.tick(&server);
+            world.tick(&server).await?;
         }
         let lamp = BlockPos::new(5, 63, 4);
         world.set_block_state(
@@ -1457,19 +1456,19 @@ mod tests {
         observer.reload.store(true, Ordering::Relaxed);
         let inactive = installed();
         step();
-        world.tick(&server);
+        world.tick(&server).await?;
         let active = installed();
         assert!(!Arc::ptr_eq(&inactive, &active));
         assert_eq!(state().sculk_sensor_phase, SculkSensorPhase::Active);
         assert_eq!(observer.clicks.load(Ordering::Relaxed), 1);
         assert!(lit(), "support did not power the lamp");
         for _ in 0..30 {
-            world.tick(&server);
+            world.tick(&server).await?;
         }
         assert!(!Arc::ptr_eq(&active, &installed()));
         assert_eq!(state().sculk_sensor_phase, SculkSensorPhase::Cooldown);
         for elapsed in 1..=10 {
-            world.tick(&server);
+            world.tick(&server).await?;
             assert_eq!(lit(), elapsed < 4, "cooldown tick {elapsed}");
         }
         assert_eq!(state().sculk_sensor_phase, SculkSensorPhase::Inactive);
@@ -1713,7 +1712,7 @@ mod tests {
                 let event = selected_event(&saved);
                 if loaded {
                     for _ in 0..3 {
-                        world.tick(&server);
+                        world.tick(&server).await?;
                     }
                     let active = world
                         .get_block_entity_nbt(&sensor)

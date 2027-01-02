@@ -1,5 +1,6 @@
+use crate::block::entities::BlockEntityChanges;
 use std::any::Any;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use pumpkin_data::block_properties::{
@@ -89,7 +90,7 @@ pub struct CreakingHeartBlockEntity {
     position: BlockPos,
     state: Mutex<HeartState>,
     output_signal: AtomicU8,
-    comparator_dirty: AtomicBool,
+    changes: BlockEntityChanges,
 }
 
 /// Older pale oak decorators wrote the block without its ticking entity.
@@ -187,8 +188,8 @@ impl BlockEntity for CreakingHeartBlockEntity {
         state.ticker = ticker;
         state.emitter = emitter;
         self.output_signal.store(previous.output_signal(), Relaxed);
-        self.comparator_dirty
-            .store(previous.is_comparator_dirty(), Relaxed);
+        self.changes
+            .assign_comparator(previous.is_comparator_dirty());
     }
 
     fn is_ticking(&self) -> bool {
@@ -230,7 +231,7 @@ impl BlockEntity for CreakingHeartBlockEntity {
                 .floor() as u8
         });
         if self.output_signal.swap(signal, Relaxed) != signal {
-            self.comparator_dirty.store(true, Relaxed);
+            self.changes.mark_comparator();
         }
         self.tick_hurt_emitter(world, protector.as_deref());
 
@@ -282,12 +283,8 @@ impl BlockEntity for CreakingHeartBlockEntity {
         let _ = self.destroy_protector(world, None, None, None);
     }
 
-    fn is_comparator_dirty(&self) -> bool {
-        self.comparator_dirty.load(Relaxed)
-    }
-
-    fn clear_comparator_dirty(&self) {
-        self.comparator_dirty.store(false, Relaxed);
+    fn changes(&self) -> Option<&BlockEntityChanges> {
+        Some(&self.changes)
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -315,7 +312,7 @@ impl CreakingHeartBlockEntity {
                 retired: false,
             }),
             output_signal: AtomicU8::new(0),
-            comparator_dirty: AtomicBool::new(false),
+            changes: BlockEntityChanges::new(),
         }
     }
 
@@ -864,6 +861,7 @@ mod tests {
         },
         server::Server,
     };
+    use std::sync::atomic::AtomicBool;
 
     fn place_awake_heart(
         world: &Arc<World>,
@@ -1116,8 +1114,8 @@ mod tests {
         // Simulate a save followed by the support chunk unloading before the check.
         home.mark_dirty(false);
         world.level.loaded_chunks.remove(&east);
-        world.tick_chunks();
-        world.tick_chunks();
+        world.tick_chunks().await?;
+        world.tick_chunks().await?;
         assert!(world.is_block_tick_scheduled(&pos, &Block::CREAKING_HEART));
         assert!(home.is_dirty());
         home.mark_dirty(false);
@@ -1128,7 +1126,7 @@ mod tests {
             .loaded_chunks
             .insert(east, ChunkData::empty_sync(1, 0));
         for _ in 0..UPDATE_TICKS {
-            world.tick_chunks();
+            world.tick_chunks().await?;
         }
         assert_eq!(world.get_block_state_id(&pos), state);
         assert!(!world.is_block_tick_scheduled(&pos, &Block::CREAKING_HEART));
@@ -1149,8 +1147,8 @@ mod tests {
             world.set_block_state(&pos.east(), support, BlockFlags::empty());
             assert!(world.is_block_tick_scheduled(&pos, &Block::CREAKING_HEART));
             assert!(!home.is_dirty(), "queued {creaking_heart_state:?} check");
-            world.tick_chunks();
-            world.tick_chunks();
+            world.tick_chunks().await?;
+            world.tick_chunks().await?;
             assert!(!world.is_block_tick_scheduled(&pos, &Block::CREAKING_HEART));
             assert!(!home.is_dirty(), "consumed {creaking_heart_state:?} check");
         }
@@ -1213,7 +1211,7 @@ mod tests {
         world.set_block_state(&position.west(), log, BlockFlags::empty());
         // Drain the neighbor update before the east chunk becomes available. Like vanilla,
         // a tick scheduled between ticks runs on the next one.
-        world.tick_chunks();
+        world.tick_chunks().await?;
         assert_eq!(world.get_block_state_id_if_loaded(&position.east()), None);
         let uprooted = world.get_block_state_id(&position);
         assert_eq!(
@@ -1227,10 +1225,10 @@ mod tests {
         world.level.loaded_chunks.insert(neighbor, east);
         // The retry must run on the twentieth scheduler advance after the first check.
         for _ in 1..UPDATE_TICKS {
-            world.tick_chunks();
+            world.tick_chunks().await?;
         }
         assert_eq!(world.get_block_state_id(&position), uprooted);
-        world.tick_chunks();
+        world.tick_chunks().await?;
         assert_eq!(world.get_block_state_id(&position), state);
 
         world.set_block_state(

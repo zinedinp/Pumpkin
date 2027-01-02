@@ -112,49 +112,71 @@ impl World {
 
     /// Vanilla `GameRules.set`. Returns whether `value` was applied.
     pub fn set_game_rule(&self, rule: &GameRule, value: GameRuleValue<i64, bool>) -> bool {
-        let current_info = self.level_info.load();
-        if !current_info.is_game_rule_enabled(rule) {
-            warn!("Tried to set invalid game rule '{rule}' to value '{value}'");
-            return false;
-        }
-        let mut new_info = (**current_info).clone();
-        let changed = match (current_info.game_rules.get(rule), &value) {
-            (GameRuleValue::Int(old), GameRuleValue::Int(new)) => old != new,
-            (GameRuleValue::Bool(old), GameRuleValue::Bool(new)) => old != new,
-            _ => false,
-        };
         let told = match &value {
             GameRuleValue::Int(v) => GameRuleValue::Int(*v),
             GameRuleValue::Bool(v) => GameRuleValue::Bool(*v),
         };
-        match (new_info.game_rules.get_mut(rule), value) {
-            (GameRuleValue::Int(target), GameRuleValue::Int(val)) => {
-                if rule
-                    .int_bounds()
-                    .is_some_and(|(min, max)| !(i64::from(min)..=i64::from(max)).contains(&val))
-                {
-                    warn!("Game rule {rule} value {val} is out of range");
-                    return false;
+        let level_info = self.level_info.clone();
+        let result = self.level.coordinate_world_sync(move || {
+            let mut applied = false;
+            let previous = level_info.rcu(|current_info| {
+                applied = false;
+                if !current_info.is_game_rule_enabled(rule) {
+                    warn!("Tried to set invalid game rule '{rule}' to value '{value}'");
+                    return current_info.clone();
                 }
-                *target = val;
+                let mut new_info = (**current_info).clone();
+                match (new_info.game_rules.get_mut(rule), &value) {
+                    (GameRuleValue::Int(target), GameRuleValue::Int(val)) => {
+                        if rule.int_bounds().is_some_and(|(min, max)| {
+                            !(i64::from(min)..=i64::from(max)).contains(val)
+                        }) {
+                            warn!("Game rule {rule} value {val} is out of range");
+                            return current_info.clone();
+                        }
+                        *target = *val;
+                    }
+                    (GameRuleValue::Bool(target), GameRuleValue::Bool(val)) => {
+                        *target = *val;
+                    }
+                    _ => return current_info.clone(),
+                }
+                applied = true;
+                Arc::new(new_info)
+            });
+            applied.then(|| match (previous.game_rules.get(rule), &value) {
+                (GameRuleValue::Int(old), GameRuleValue::Int(new)) => old != new,
+                (GameRuleValue::Bool(old), GameRuleValue::Bool(new)) => old != new,
+                _ => false,
+            })
+        });
+        match result {
+            // The worlds share the rules: only the first to change one tells the players.
+            Ok(Some(true)) => {
+                if let Some(server) = self.server.upgrade() {
+                    server.on_game_rule_changed(rule, &told);
+                }
             }
-            (GameRuleValue::Bool(target), GameRuleValue::Bool(val)) => {
-                *target = val;
+            Ok(Some(false)) => {}
+            Ok(None) => return false,
+            Err(err) => {
+                warn!(
+                    "Failed to change game rule in world {}: {err}",
+                    self.get_world_name()
+                );
+                return false;
             }
-            _ => return false,
-        }
-        self.level_info.store(Arc::new(new_info));
-        // The worlds share the rules: only the first to change one tells the players.
-        if changed && let Some(server) = self.server.upgrade() {
-            server.on_game_rule_changed(rule, &told);
         }
         if *rule == GameRule::AdvanceTime {
-            let level_time = self
+            let clock = self
                 .level_time
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
-            level_time.send_time(self);
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let send_pending = self.clock_packet_queue.enqueue([clock.clone()]);
+            drop(clock);
+            if send_pending {
+                self.clock_packet_queue.drain(|clock| clock.send_time(self));
+            }
         }
         true
     }
